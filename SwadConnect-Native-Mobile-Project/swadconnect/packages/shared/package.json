@@ -1,0 +1,17 @@
+{
+  "name": "@swad/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Framework-free helpers shared by all SwadConnect apps: formatting, pricing rules, shared types, API client.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@capacitor/core": "7.6.11",
+    "@capacitor/app": "7.1.2",
+    "@capacitor/geolocation": "7.1.8"
+  }
+}
