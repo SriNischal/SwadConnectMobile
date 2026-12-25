@@ -64,7 +64,7 @@ export default function Profile() {
         <PartnerSection title="Basics" icon="store"/>
         <div className="form partner-profile-fields">
           <div className="f"><Field label="Restaurant name" {...bind('name')} aria-invalid={!!error} aria-describedby={error?"restaurant-name-error":undefined}/>{error&&<p className="partner-field-error" role="alert" id="restaurant-name-error">{error}</p>}</div>
-          {CONNECTED&&<div className="f"><label className="lab">FSSAI licence reference<input value={p.fssaiNumber??''} onChange={e=>setP({...p,fssaiNumber:e.target.value})}/></label><p className="m">Admin reviews the licence offline before approval.</p></div>}
+          {CONNECTED&&<div className="f"><label className="lab">FSSAI licence reference<input value={p.fssaiNumber??''} onChange={e=>setP({...p,fssaiNumber:e.target.value})}/></label><p className="m">Save the licence reference, then <Link to="/tools/verification">submit a business document for admin review</Link>. Offline review remains available.</p></div>}
           <Field label="Cuisines" span="h6" placeholder="Comma separated, e.g. Biryani, Mughlai" {...bind('cuisines')} />
           <div className="f">
             <label className="lab" htmlFor="p_desc">

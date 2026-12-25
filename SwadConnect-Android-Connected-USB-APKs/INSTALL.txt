@@ -1,0 +1,14 @@
+SwadConnect Phase 4 — Admin Android QA
+Choose ONE debug APK (same app ID com.swadconnect.admin).
+Emulator: backend running on PC port 8000; use SwadConnect-admin-emulator-debug.apk.
+USB Android phone: enable USB debugging, connect it, approve device, run adb reverse tcp:8000 tcp:8000, then install SwadConnect-admin-usb-debug.apk.
+PowerShell from extracted APK directory:
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+& $adb devices
+& $adb install -r ".\SwadConnect-admin-emulator-debug.apk"
+# OR
+& $adb reverse tcp:8000 tcp:8000
+& $adb install -r ".\SwadConnect-admin-usb-debug.apk"
+Use the upgraded Phase 4 Admin backend with migration 010 and your existing database and admin login.
+Debug signature checked. Actual device installation not tested in this environment.
+Do not distribute HTTP debug builds to production.
