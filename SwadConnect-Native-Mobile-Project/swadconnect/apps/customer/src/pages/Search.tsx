@@ -110,11 +110,11 @@ function DemoSearch() {
 function ConnectedDiscovery(){
  const s=useCustomer();const [params]=useSearchParams();const q=params.get('q')??'';
  const nav=useNavigate();const [kind,setKind]=useState<'dishes'|'restaurants'>('dishes');
- const [budget,setBudget]=useState('');const [protein,setProtein]=useState(false);
+ const [budget,setBudget]=useState(params.get('budget')==='199'?'199':'');const [protein,setProtein]=useState(params.get('protein')==='1');const [keywords,setKeywords]=useState(false);
  const loc=knownLocation(s.deliveryLocation);
  const result=useServerPage<{restaurant:Restaurant;dish:Dish|null}>(connected,'/customer/discovery/page',{
    city:loc.city,area:loc.area,lat:loc.coordinates?.lat,lng:loc.coordinates?.lng,q:q.trim().slice(0,100),
-   kind,veg:s.vegMode?'true':undefined,high_protein:protein?'true':undefined,max_price:budget||undefined
+   kind,search_mode:keywords?'keywords':'literal',veg:s.vegMode?'true':undefined,high_protein:protein?'true':undefined,max_price:budget||undefined
  });
  // Retain selected cart restaurant for layout labels; checkout loads full menu.
  useEffect(()=>{
@@ -130,6 +130,7 @@ function ConnectedDiscovery(){
    <ChipTabs value={kind} onChange={setKind} options={[{value:'dishes',label:'Dishes'},{value:'restaurants',label:'Restaurants'}]}/>
    <div className="sc-feature-panel" style={{marginBottom:'.7rem'}}><div className="sc-feature-form">
       <label className="sc-feature-field">Base menu price<select value={budget} onChange={e=>setBudget(e.target.value)}><option value="">Any price</option><option value="199">Up to ₹199</option><option value="299">Up to ₹299</option><option value="499">Up to ₹499</option></select></label>
+      <label className="sc-feature-checkbox"><input type="checkbox" checked={keywords} onChange={e=>setKeywords(e.target.checked)}/><span>Match search words (indexed)</span></label>
       <label className="sc-feature-checkbox"><input type="checkbox" checked={protein} onChange={e=>setProtein(e.target.checked)}/><span>20g+ published protein</span></label>
    </div><p className="m">Options and delivery charges can change the final total. Protein values are restaurant-provided.</p></div>
    {result.items.length?<div className={kind==='dishes'?'food-grid':'rcard-grid'}>{result.items.map(x=>x.dish?<SuggestedFoodCard key={x.dish.id} dish={x.dish} restaurant={x.restaurant} protein={x.dish.protein!=null} showDistance/>:<RestaurantCard key={x.restaurant.id} r={x.restaurant}/>)}</div>:<Empty>{result.controls.loading?'Searching nearby…':'No available matches. Try another search, location or filter.'}</Empty>}

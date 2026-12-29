@@ -138,7 +138,7 @@ def customer_catalogue(db,base,city,extra_ids,include_city=True):
 @router.get("/{role}/view")
 def application_view(role:Role, request:Request, path:Annotated[str,Query(max_length=220)]="/",
                      restaurant_id:int|None=None,city:Annotated[str|None,Query(max_length=100)]=None,
-                     cart_restaurant:Annotated[str|None,Query(max_length=100)]=None,ops_dashboard:bool=False):
+                     cart_restaurant:Annotated[str|None,Query(max_length=100)]=None,ops_dashboard:bool=False,bounded_catalogue:bool=False):
     with transaction() as db:
         u=actor(db,request,role)
         if role=="admin" and path in ("/","/orders","/customers","/restaurants","/riders","/support","/settings","/tools/zones","/tools/cash-reconciliation","/tools/scheduled-orders","/payouts","/tools/dispatch","/tools/payments","/tools/refunds","/tools/settlements","/tools/risk","/tools/order-cases","/tools/verification","/tools/privacy","/tools/audit","/tools/reports","/tools/system","/tools"):
@@ -175,6 +175,9 @@ def application_view(role:Role, request:Request, path:Annotated[str,Query(max_le
                 order=one(db,"SELECT * FROM orders WHERE id=? AND customer_id=?",(int(path[8:]),uid))
                 orders=[order] if order else []
                 if order:extra_ids.append(load(order["payload"])["restaurantId"])
+            elif bounded_catalogue and path=="/account":
+                orders=[]
+                base["accountSummary"]=one(db,"""SELECT count(*) orders, coalesce(sum(coalesce((payload::jsonb#>>'{bill,discount}')::numeric,0) + CASE WHEN payload::jsonb#>>'{bill,deliveryWaived}'='true' THEN coalesce((payload::jsonb#>>'{bill,delivery}')::numeric,0) ELSE 0 END),0) savings FROM orders WHERE customer_id=? AND status NOT IN ('cancelled','rejected')""",(uid,))
             elif path in ("/orders","/help","/account/services/receipts","/account/services/refunds","/account/services/security","/account/services/support-chat","/account/services/schedule","/account/services/group","/account/services/rewards"):
                 orders=[] # independent, server-paginated history
             elif path in ("/","/search","/checkout") or path.startswith("/r/"):
@@ -182,13 +185,13 @@ def application_view(role:Role, request:Request, path:Annotated[str,Query(max_le
             else:
                 orders=rows(db,"SELECT * FROM orders WHERE customer_id=? ORDER BY id DESC",(uid,))
             if path.startswith("/r/"):extra_ids.append(path[3:])
-            if path=="/account":
+            if path=="/account" and not bounded_catalogue:
                 extra_ids.extend(base["favourites"])
                 extra_ids.extend(x.split(":",1)[0] for x in base["favouriteDishes"])
             if path=="/":
-                base["pastRestaurantIds"]=[x["public_id"] for x in rows(db,"""SELECT DISTINCT r.public_id FROM orders o
+                base["pastRestaurantIds"]=[x["public_id"] for x in rows(db,"""SELECT r.public_id FROM orders o
                     JOIN restaurants r ON r.id=o.restaurant_id WHERE o.customer_id=? AND o.status NOT IN ('cancelled','rejected')
-                    AND swad_city(r.profile::jsonb->>'city')=swad_city(?)""",(uid,city))]
+                    AND swad_city(r.profile::jsonb->>'city')=swad_city(?) GROUP BY r.public_id ORDER BY max(o.id) DESC"""+(" LIMIT 100" if bounded_catalogue else ""),(uid,city))]
             if path=="/account" or (path.startswith("/account/services") and path not in ("/account/services/receipts","/account/services/refunds","/account/services/security","/account/services/support-chat")):
                 base["tickets"]=tickets_for(db,uid)
             base["orders"]=customer_orders_batch(db,orders)
@@ -197,7 +200,7 @@ def application_view(role:Role, request:Request, path:Annotated[str,Query(max_le
             food_pref=one(db,"SELECT data FROM feature_preferences WHERE user_id=? AND scope='0' AND module='diet'",(uid,))
             base["foodPreference"]=load(food_pref["data"]) if food_pref else None
             base["legacyClosedZones"]=[k for k,v in settings(db)["zones"].items() if not v]
-            base["catalogue"]=customer_catalogue(db,base,city,extra_ids,include_city=path in ("/","/account"))
+            base["catalogue"]=customer_catalogue(db,base,city,extra_ids,include_city=path in ("/","/account") and not bounded_catalogue)
             return base
         # Compatibility for analytics, finance and tools that still need complete
         # datasets. Never silently truncate historical reports.

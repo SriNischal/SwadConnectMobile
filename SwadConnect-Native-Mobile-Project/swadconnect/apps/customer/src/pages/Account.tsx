@@ -1,7 +1,7 @@
 import { CONNECTED, connected } from '../services/connected';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChipTabs, DisplaySettings, Empty, Switch, useToast } from '@swad/ui';
+import { ChipTabs, DisplaySettings, Empty, Switch, useToast, useServerPage, ServerPageControls } from '@swad/ui';
 import { inr } from '@swad/shared';
 import { RESTAURANTS } from '../data/catalog';
 import { MEMBERSHIP_PRICE } from '../data/content';
@@ -11,7 +11,8 @@ import { Icon } from '../components/Icon';
 import { MiniCard } from '../components/RestaurantCard';
 import { SuggestedFoodCard } from '../components/SuggestedFoodCard';
 import { favouriteDishKey, restaurantsForLocation } from '../lib/nearby';
-import { locationLabel } from '../data/locations';
+import type {Restaurant,Dish} from '../types';
+import { locationLabel, knownLocation } from '../data/locations';
 import { LocationModal } from '../components/LocationModal';
 import { SectionHeading, CustomerEmpty } from '../components/CustomerUI';
 
@@ -22,9 +23,21 @@ export default function Account() {
   const [display,setDisplay]=useState(false);
   const [favTab,setFavTab]=useState<"restaurants"|"dishes">(()=>!s.favourites.length&&s.favouriteDishes.length?"dishes":"restaurants");
   const nearby=restaurantsForLocation(s.deliveryLocation);
-  const availableIds=new Set(nearby.map(r=>r.id));
-  const favs = RESTAURANTS.filter((r) => s.favourites.includes(r.id));
-  const favDishes=RESTAURANTS.flatMap(r=>r.menu.filter(d=>s.favouriteDishes.includes(favouriteDishKey(r.id,d.id))).map(d=>({r,d})));
+  const location=knownLocation(s.deliveryLocation);
+  const favPage=useServerPage<{restaurant:Restaurant;dish:Dish|null;available:boolean}>(connected,'/customer/favourites/page',{kind:favTab,city:location.city,area:location.area,lat:location.coordinates?.lat,lng:location.coordinates?.lng,limit:12},CONNECTED);
+  useEffect(()=>{
+    if(!CONNECTED)return;
+    const current=new Map(RESTAURANTS.filter(r=>r.id===s.cart.restaurantId).map(r=>[r.id,r]));
+    for(const x of favPage.items){
+      const prev=current.get(x.restaurant.id)??x.restaurant;
+      current.set(prev.id,x.dish&&!prev.menu.some(d=>d.id===x.dish?.id)?{...prev,menu:[...prev.menu,x.dish]}:prev);
+    }
+    RESTAURANTS.splice(0,RESTAURANTS.length,...current.values());
+  },[favPage.items,s.cart.restaurantId]);
+  const availableIds=new Set(CONNECTED?favPage.items.filter(x=>x.available).map(x=>x.restaurant.id):nearby.map(r=>r.id));
+  const dishAvailable=(r:Restaurant,d:Dish)=>CONNECTED?!!favPage.items.find(x=>x.restaurant.id===r.id&&x.dish?.id===d.id&&x.available):availableIds.has(r.id);
+  const favs = CONNECTED?favPage.items.filter(x=>!x.dish).map(x=>x.restaurant): RESTAURANTS.filter((r) => s.favourites.includes(r.id));
+  const favDishes=CONNECTED?favPage.items.flatMap(x=>x.dish?[{r:x.restaurant,d:x.dish}]:[]):RESTAURANTS.flatMap(r=>r.menu.filter(d=>s.favouriteDishes.includes(favouriteDishKey(r.id,d.id))).map(d=>({r,d})));
   const orders = s.orders.filter((o) => !o.cancelled);
   const saved = orders.reduce((a, o) => a + o.bill.discount + (o.bill.deliveryWaived ? o.bill.delivery : 0), 0);
 
@@ -40,7 +53,7 @@ export default function Account() {
             {s.phone || (CONNECTED?'Customer account':'Demo account')} · {s.member ? 'Swad One member' : 'Free account'}
           </div>
         </div>
-        <div className="profile-stats"><div><b>{orders.length}</b><span>Orders</span></div><div><b>{inr(saved)}</b><span>Savings</span></div></div>
+        <div className="profile-stats"><div><b>{CONNECTED?s.accountSummary?.orders??0:orders.length}</b><span>Orders</span></div><div><b>{inr(CONNECTED?s.accountSummary?.savings??0:saved)}</b><span>Savings</span></div></div>
       </div>
 
       <nav className="account-quicklinks" aria-label="Account shortcuts"><a href="#favourites"><Icon name="heart"/> Favourites</a><a href="#addresses"><Icon name="bookmark"/> Addresses</a><Link to="/orders"><Icon name="bag"/> Orders</Link><Link to="/help"><Icon name="help"/> Help</Link></nav>
@@ -48,8 +61,9 @@ export default function Account() {
       {CONNECTED&&<nav className="account-quicklinks" aria-label="Account services"><Link to="/account/services/security"><Icon name="shield"/> Security & privacy</Link><Link to="/account/services/receipts"><Icon name="bag"/> Order summaries</Link><Link to="/account/services/refunds"><Icon name="repeat"/> Refund status</Link></nav>}
       <section className="card favourites-card" id="favourites">
         <SectionHeading title="My favourites" icon="heart"/>
-        <ChipTabs value={favTab} onChange={setFavTab} options={[{value:'restaurants',label:'Restaurants',count:favs.length},{value:'dishes',label:'Dishes',count:favDishes.length}]}/>
-        {favTab==='restaurants'?(favs.length?<div className="food-grid">{favs.map(r=><MiniCard key={r.id} r={r} note={r.city} available={availableIds.has(r.id)}/>)}</div>:<CustomerEmpty icon="heart" title="Save your favourite restaurants" description="Tap a restaurant’s heart to keep it here." action={<Link to="/" className="btn alt">Browse restaurants</Link>}/>):(favDishes.length?<div className="food-grid">{favDishes.map(({r,d})=><SuggestedFoodCard key={favouriteDishKey(r.id,d.id)} dish={d} restaurant={r} protein={d.protein!=null} available={availableIds.has(r.id)}/>)}</div>:<CustomerEmpty icon="heart" title="Save dishes you love" description="Tap the heart on a dish to add it here." action={<Link to="/" className="btn alt">Explore food</Link>}/>)}
+        <ChipTabs value={favTab} onChange={setFavTab} options={[{value:'restaurants',label:'Restaurants',count:CONNECTED?s.favourites.length:favs.length},{value:'dishes',label:'Dishes',count:CONNECTED?s.favouriteDishes.length:favDishes.length}]}/>
+        {CONNECTED&&favPage.controls.loading&&!favPage.items.length?<p role="status">Loading favourites…</p>:favTab==='restaurants'?(favs.length?<div className="food-grid">{favs.map(r=><MiniCard key={r.id} r={r} note={r.city} available={availableIds.has(r.id)}/>)}</div>:<CustomerEmpty icon="heart" title="Save your favourite restaurants" description="Tap a restaurant’s heart to keep it here." action={<Link to="/" className="btn alt">Browse restaurants</Link>}/>):(favDishes.length?<div className="food-grid">{favDishes.map(({r,d})=><SuggestedFoodCard key={favouriteDishKey(r.id,d.id)} dish={d} restaurant={r} protein={d.protein!=null} available={dishAvailable(r,d)}/>)}</div>:<CustomerEmpty icon="heart" title="Save dishes you love" description="Tap the heart on a dish to add it here." action={<Link to="/" className="btn alt">Explore food</Link>}/>)}
+        {CONNECTED&&<ServerPageControls page={favPage.controls} count={favPage.items.length} noun="favourites"/>}
       </section>
 
       <div className="split" >

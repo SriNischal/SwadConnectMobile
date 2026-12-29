@@ -82,7 +82,19 @@ export default function Checkout() {
   const coupons=COUPONS.filter(c=>!CONNECTED||c.code!=='UPI25');
   const addr = s.addresses.find((a) => a.id === s.addressId);
   const items = itemTotal(s);
-  const serviceable=!!(r&&addr&&isRestaurantServiceable(addr,r.id));
+  const serviceable=!!(r&&addr&&(CONNECTED?validQuote:isRestaurantServiceable(addr,r.id)));
+  const routeKey=JSON.stringify([s.cart.restaurantId,s.addressId]);
+  const [road,setRoad]=useState<{key:string;message:string}|null>(null);
+  const [roadBusy,setRoadBusy]=useState(false);
+  async function checkRoad(){
+    if(!r||!addr||roadBusy)return;
+    setRoadBusy(true);setRoad(null);
+    try{
+      const data=await connected.request<{routeStatus:string;roadDistanceMeters:number|null;roadDurationSeconds:number|null}>('/customer/serviceability?'+new URLSearchParams({restaurant_id:r.id,address_id:addr.id,road:'true'}));
+      setRoad({key:routeKey,message:data.routeStatus==='provider'&&data.roadDistanceMeters!==null&&data.roadDurationSeconds!==null?((data.roadDistanceMeters/1000).toFixed(1)+' km by road · about '+Math.ceil(data.roadDurationSeconds/60)+' min driving (excludes kitchen preparation and pickup).'):'Road estimate unavailable. The kitchen estimate is not a guaranteed delivery time.'});
+    }catch(e){setRoad({key:routeKey,message:e instanceof Error?e.message:'Route estimate unavailable'});}
+    finally{setRoadBusy(false);}
+  }
 
   if (!r || !s.cart.lines.length)
     return (
@@ -142,7 +154,8 @@ export default function Checkout() {
     <div className="checkout-page">
       <PageHeading title="Checkout" subtitle="Review your items, delivery and payment." back={{to:'/r/'+r.id,label:'Back to menu'}}/>
 
-      {!serviceable&&<div className="banner"><b>{addr?'The selected address is outside the delivery area or needs a mapped location.':'Save or select a complete delivery address before placing your order.'}</b><br/><button className="link" onClick={()=>setAddrOpen(true)}>Change delivery address</button></div>}
+      {!serviceable&&(!CONNECTED||!addr||quoteError)&&<div className="banner"><b>{addr?'The selected address is outside the delivery area or needs a mapped location.':'Save or select a complete delivery address before placing your order.'}</b><br/><button className="link" onClick={()=>setAddrOpen(true)}>Change delivery address</button></div>}
+      {CONNECTED&&validQuote&&integrations?.routes&&<section className="card" style={{padding:".75rem",marginBottom:".75rem"}}><button className="btn alt" disabled={roadBusy} onClick={()=>void checkRoad()}>{roadBusy?"Checking route…":"Check road distance and driving time"}</button>{road?.key===routeKey&&<p className="m" role="status">{road.message}</p>}</section>}
       <div className="co">
         <div>
           <section className="card checkout-items">

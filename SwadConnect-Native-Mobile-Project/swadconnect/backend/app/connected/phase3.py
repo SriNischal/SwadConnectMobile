@@ -436,7 +436,11 @@ def stock_update(dish_id:int,body:StockInput,request:Request):
 @router.get("/customer/discovery/page")
 def discovery(request:Request,city:str,area:str="",q:str="",kind:Literal["dishes","restaurants"]="dishes",
               lat:float|None=None,lng:float|None=None,veg:bool=False,high_protein:bool=False,
-              max_price:float|None=None,limit:Limit=25,cursor:Cursor=None):
+              max_price:float|None=None,limit:Limit=25,cursor:Cursor=None,
+              preview:bool=False,search_mode:Literal["literal","keywords"]="literal",
+              min_protein:float|None=None,min_price:float|None=None,
+              pure_veg:bool=False,egg:bool=False,rated4:bool=False,under30:bool=False,offers:bool=False,
+              sort:Literal["distance","recommended","rating","time","costLow","costHigh"]="distance"):
     """Apply location and meal filters before a stable distance/id cursor."""
     import math
     from .db import settings
@@ -445,11 +449,18 @@ def discovery(request:Request,city:str,area:str="",q:str="",kind:Literal["dishes
     if (lat is None)!=(lng is None) or lat is not None and (not math.isfinite(lat) or not -90<=lat<=90 or not math.isfinite(lng) or not -180<=lng<=180):
         fail("Provide valid latitude and longitude together")
     if max_price is not None:money(max_price,100000)
+    if min_price is not None:money(min_price,100000)
+    if min_protein is not None and (not math.isfinite(min_protein) or not 0<=min_protein<=500):fail("Invalid minimum protein")
     after=decode(cursor,True)
     with transaction() as db:
         actor(db,request,"customer");st=settings(db)
+        # Complex geo/search expressions are short OLTP queries; JIT compilation
+        # can dominate actual execution. Measure each candidate distance once.
+        db.execute("SET LOCAL jit=off")
         dest=one(db,"SELECT * FROM delivery_zones WHERE city_key=swad_city(?) AND area_key=?",(city,area.casefold()))
         if area and (st["zones"].get(area) is False or dest and not dest["enabled"]):return dict(items=[],hasMore=False,nextCursor=None)
+        from .phase1 import boundary_allows
+        if dest and not boundary_allows(db,dest["id"],{"lat":lat,"lng":lng}):return dict(items=[],hasMore=False,nextCursor=None)
         radius=min(float(st["radius"]),float(dest["radius_km"]) if dest else 100.0)
         is_near=lat is not None
         if is_near:
@@ -459,21 +470,41 @@ def discovery(request:Request,city:str,area:str="",q:str="",kind:Literal["dishes
             distargs=[lat,lat,lng]
         else:
             dist="NULL::bigint";distargs=[]
-        sql="""WITH candidates AS (
+        # Conservative indexed latitude/longitude bounding box. Avoid repeated
+        # per-row geography conversion in this composite city/zone query; the
+        # dedicated catalogue proximity endpoint still uses PostGIS GiST.
+        # At the poles or dateline, omit the longitude bound (never false-negative).
+        geo_clause="";geo_args=[]
+        if is_near:
+            lat_delta=radius/110.0
+            latcol="(r.profile::jsonb#>>'{coordinates,lat}')::double precision"
+            lngcol="(r.profile::jsonb#>>'{coordinates,lng}')::double precision"
+            geo_clause=f" AND ({latcol} IS NULL OR {lngcol} IS NULL OR ({latcol} BETWEEN ? AND ?"
+            geo_args=[max(-90,lat-lat_delta),min(90,lat+lat_delta)]
+            polar=min(90,abs(lat)+lat_delta)
+            if polar<89.9:
+                lng_delta=radius/(110.0*math.cos(math.radians(polar)))
+                if -180<=lng-lng_delta and lng+lng_delta<=180:
+                    geo_clause+=f" AND {lngcol} BETWEEN ? AND ?";geo_args.extend([lng-lng_delta,lng+lng_delta])
+            geo_clause+="))"
+        sql="""WITH candidates AS MATERIALIZED (
           SELECT r.*,r.profile::jsonb->>'area' locality,
            (r.profile::jsonb#>>'{coordinates,lat}')::double precision rlat,
            (r.profile::jsonb#>>'{coordinates,lng}')::double precision rlng,
            least(?::numeric,coalesce(z.radius_km,100)) max_radius
           FROM restaurants r LEFT JOIN delivery_zones z
            ON z.city_key=swad_city(r.profile::jsonb->>'city') AND z.area_key=lower(btrim(r.profile::jsonb->>'area'))
+          LEFT JOIN delivery_zone_boundaries zb ON zb.zone_id=z.id
           WHERE r.status='approved' AND r.accepting=1 AND r.day_off IS DISTINCT FROM ?
            AND swad_city(r.profile::jsonb->>'city')=swad_city(?)
            AND coalesce(z.enabled,true) AND NOT ((r.profile::jsonb->>'area')=ANY(?))
-        ), measured AS (SELECT a.*,"""+dist+""" distance_m FROM candidates a),
-        eligible AS (SELECT *,coalesce(distance_m,100000001) rank_distance FROM measured
+           AND (zb.zone_id IS NULL OR (zb.boundary @> point((r.profile::jsonb#>>'{coordinates,lng}')::double precision,(r.profile::jsonb#>>'{coordinates,lat}')::double precision)))
+           """+geo_clause+"""
+        ), measured AS MATERIALIZED (SELECT a.*,"""+dist+""" distance_m FROM candidates a),
+        eligible AS MATERIALIZED (SELECT *,coalesce(distance_m,100000001) rank_distance FROM measured
           WHERE (distance_m IS NOT NULL AND distance_m<=max_radius*1000)
              OR (distance_m IS NULL AND (?='' OR lower(btrim(locality))=lower(btrim(?))))) """
-        args=[radius,datetime.now(IST).date().isoformat(),city,[k for k,v in st["zones"].items() if not v],*distargs,area,area]
+        args=[radius,datetime.now(IST).date().isoformat(),city,[k for k,v in st["zones"].items() if not v],*geo_args,*distargs,area,area]
         tm=datetime.now(IST).strftime("%H:%M")
         conditions=["d.deleted=0","coalesce(i.quantity,1)>0","d.data::jsonb->>'on'='true'",
                """(coalesce(d.data::jsonb->>'from','')='' OR coalesce(d.data::jsonb->>'to','')='' OR
@@ -481,32 +512,58 @@ def discovery(request:Request,city:str,area:str="",q:str="",kind:Literal["dishes
                   THEN ? BETWEEN d.data::jsonb->>'from' AND d.data::jsonb->>'to'
                   ELSE ?>=d.data::jsonb->>'from' OR ?<=d.data::jsonb->>'to' END)"""]
         dargs=[tm,tm,tm]
-        if term:
+        if term and search_mode=="keywords":
+            conditions.append("""(d.id IN (SELECT id FROM dishes WHERE deleted=0 AND
+              to_tsvector('simple',coalesce(data::jsonb->>'n','')||' '||coalesce(data::jsonb->>'desc','')||' '||coalesce(data::jsonb->>'sec','')) @@ plainto_tsquery('simple',?))
+              OR e.id IN (SELECT id FROM restaurants WHERE status='approved' AND
+              to_tsvector('simple',coalesce(profile::jsonb->>'name','')||' '||coalesce(profile::jsonb->>'cuisines','')) @@ plainto_tsquery('simple',?)))""")
+            dargs.extend([term,term])
+        elif term:
             conditions.append("""position(? in lower(concat_ws(' ',d.data::jsonb->>'n',d.data::jsonb->>'desc',
                       d.data::jsonb->>'sec',e.profile::jsonb->>'name',e.profile::jsonb->>'cuisines')))>0""");dargs.append(term)
         if veg:conditions.append("d.data::jsonb->>'veg'='true'")
-        if high_protein:conditions.append("coalesce((d.data::jsonb->>'protein')::numeric,0)>=20")
+        if egg:conditions.append("d.data::jsonb->>'diet'='egg' AND d.data::jsonb->>'veg' IS DISTINCT FROM 'true'")
+        if high_protein or min_protein is not None:
+            conditions.append("coalesce((d.data::jsonb->>'protein')::numeric,0)>=?");dargs.append(max(min_protein or 0,20 if high_protein else 0))
+        if min_price is not None:conditions.append("(d.data::jsonb->>'price')::numeric>=?");dargs.append(min_price)
         if max_price is not None:conditions.append("(d.data::jsonb->>'price')::numeric<=?");dargs.append(max_price)
         predicate=" AND ".join(conditions)
         if kind=="dishes":
-            sql+=" SELECT d.*,e.distance_m,e.rank_distance FROM eligible e JOIN dishes d ON d.restaurant_id=e.id LEFT JOIN dish_inventory i ON i.dish_id=d.id WHERE "+predicate
+            # Top N per restaurant is sufficient for the global top N because
+            # all dishes at that restaurant share the same distance rank. This
+            # also prevents full-menu materialization at very large kitchens.
+            sql+=" SELECT d.*,e.distance_m,e.rank_distance FROM eligible e CROSS JOIN LATERAL (SELECT d.* FROM dishes d LEFT JOIN dish_inventory i ON i.dish_id=d.id WHERE d.restaurant_id=e.id AND "+predicate
             args+=dargs
             if after:sql+=" AND (e.rank_distance,d.id)>(?,?)";args.extend(after)
-            sql+=" ORDER BY e.rank_distance,d.id LIMIT ?"
+            sql+=" ORDER BY d.id LIMIT ?) d ORDER BY e.rank_distance,d.id LIMIT ?"
+            args.append(limit+1)
         else:
-            sql+=" SELECT e.* FROM eligible e WHERE EXISTS (SELECT 1 FROM dishes d LEFT JOIN dish_inventory i ON i.dish_id=d.id WHERE d.restaurant_id=e.id AND "+predicate+")"
+            # Global filters and sorting are applied before the keyset window.
+            rating="coalesce(rs.food_sum::numeric/nullif(rs.rating_count,0),0)"
+            eta="coalesce((e.profile::jsonb->>'eta')::numeric,30)"
+            cost="coalesce((e.profile::jsonb->>'two')::numeric,0)"
+            rank={"distance":"e.rank_distance","rating":f"round(5000-{rating}*1000)::bigint",
+                  "recommended":f"round(100000+{eta}*20-{rating}*1000)::bigint",
+                  "time":f"round({eta}*100)::bigint","costLow":f"round({cost}*100)::bigint",
+                  "costHigh":f"round(1000000000000-{cost}*100)::bigint"}[sort]
+            filters=["(SELECT d.id FROM dishes d LEFT JOIN dish_inventory i ON i.dish_id=d.id WHERE d.restaurant_id=e.id AND "+predicate+" ORDER BY d.id LIMIT 1) IS NOT NULL"]
+            if pure_veg:filters.append("e.profile::jsonb->>'veg'='true'")
+            if rated4:filters.append(rating+">=3.95") # displayed rating rounds to one decimal
+            if under30:filters.append(eta+"<=30")
+            if offers:filters.append("(coalesce(e.profile::jsonb->>'banner','')<>'' OR EXISTS(SELECT 1 FROM restaurant_resources o WHERE o.restaurant_id=e.id AND o.kind='offer' AND o.data::jsonb->>'on'='true'))")
+            sql+=" SELECT * FROM (SELECT e.*,"+rank+" sort_rank FROM eligible e LEFT JOIN restaurant_rating_summary rs ON rs.restaurant_id=e.id WHERE "+" AND ".join(filters)+") ranked"
             args+=dargs
-            if after:sql+=" AND (e.rank_distance,e.id)>(?,?)";args.extend(after)
-            sql+=" ORDER BY e.rank_distance,e.id LIMIT ?"
+            if after:sql+=" WHERE (sort_rank,id)>(?,?)";args.extend(after)
+            sql+=" ORDER BY sort_rank,id LIMIT ?"
         records=rows(db,sql,(*args,limit+1))
         def project(kept):
             if not kept:return []
             rests=rows(db,"SELECT * FROM restaurants WHERE id=ANY(?)",(list({x["restaurant_id"] if kind=="dishes" else x["id"] for x in kept}),))
-            projected={r["id"]:p for r,p in zip(rests,restaurant_public_batch(db,rests))}
+            projected={r["id"]:p for r,p in zip(rests,restaurant_public_batch(db,rests,menu_limit=8,veg_only=veg))}
             out=[]
             for x in kept:
-                p={**projected[x["restaurant_id"] if kind=="dishes" else x["id"]],"menu":[],
+                p={**projected[x["restaurant_id"] if kind=="dishes" else x["id"]],"menu":projected[x["id"]]["menu"] if preview and kind=="restaurants" else [],
                    "distanceKm":float(x["distance_m"] or 0)/1000,"distanceKnown":x["distance_m"] is not None}
                 out.append(dict(restaurant=p,dish=public_dish(x) if kind=="dishes" else None))
             return out
-        return page_result(records,limit,project,lambda x:f'{x["rank_distance"]}:{x["id"]}')
+        return page_result(records,limit,project,lambda x:f'{x["sort_rank"] if kind=="restaurants" else x["rank_distance"]}:{x["id"]}')

@@ -128,25 +128,43 @@ def open_restaurant(r):
     return r["status"]=="approved" and bool(r["accepting"]) and r["day_off"]!=datetime.now(IST).date().isoformat()
 
 
-def restaurant_public_batch(db, restaurants):
+def restaurant_public_batch(db, restaurants, menu_limit=None,veg_only=False):
     """Constant number of SQL statements per batch, not four per restaurant."""
     from collections import defaultdict
     if not restaurants:return []
     ids=[r["id"] for r in restaurants]
     menus=defaultdict(list); reviews=defaultdict(list); offers=defaultdict(list)
-    for d in rows(db,"""SELECT d.* FROM dishes d LEFT JOIN dish_inventory i ON i.dish_id=d.id
-        WHERE d.restaurant_id=ANY(?) AND d.deleted=0 AND (i.quantity IS NULL OR i.quantity>0)
-        ORDER BY d.restaurant_id,d.id""",(ids,)):
+    if menu_limit is None:
+        dish_rows=rows(db,"""SELECT d.* FROM dishes d LEFT JOIN dish_inventory i ON i.dish_id=d.id
+            WHERE d.restaurant_id=ANY(?) AND d.deleted=0 AND (i.quantity IS NULL OR i.quantity>0)
+            ORDER BY d.restaurant_id,d.id""",(ids,))
+    else:
+        # A bounded index-driven lookup per selected restaurant, not a full menu
+        # materialized and sliced in Python. Check availability before LIMIT.
+        tm=datetime.now(IST).strftime("%H:%M")
+        dish_rows=rows(db,"""SELECT d.* FROM unnest(?::bigint[]) rid(id)
+            CROSS JOIN LATERAL (SELECT d.* FROM dishes d LEFT JOIN dish_inventory i ON i.dish_id=d.id
+            WHERE d.restaurant_id=rid.id AND d.deleted=0 AND d.data::jsonb->>'on'='true'
+            AND coalesce(i.quantity,1)>0 AND (NOT ? OR d.data::jsonb->>'veg'='true')
+            AND (coalesce(d.data::jsonb->>'from','')='' OR coalesce(d.data::jsonb->>'to','')='' OR
+            CASE WHEN d.data::jsonb->>'from'<=d.data::jsonb->>'to'
+                THEN ? BETWEEN d.data::jsonb->>'from' AND d.data::jsonb->>'to'
+                ELSE ?>=d.data::jsonb->>'from' OR ?<=d.data::jsonb->>'to' END)
+            ORDER BY d.id LIMIT ?) d""",(ids,veg_only,tm,tm,tm,menu_limit))
+    for d in dish_rows:
         if available_dish(load(d["data"])):menus[d["restaurant_id"]].append(public_dish(d))
-    ratings={r["restaurant_id"]:r for r in rows(db,"""SELECT o.restaurant_id,AVG(a.food) v,COUNT(*) n
-        FROM ratings a JOIN orders o ON o.id=a.order_id WHERE o.restaurant_id=ANY(?) GROUP BY o.restaurant_id""",(ids,))}
-    for x in rows(db,"""SELECT * FROM (SELECT o.restaurant_id,a.food,a.text,u.name,o.delivered_at,
-        row_number() OVER (PARTITION BY o.restaurant_id ORDER BY o.id DESC) rn
-        FROM ratings a JOIN orders o ON o.id=a.order_id JOIN users u ON u.id=o.customer_id
-        WHERE o.restaurant_id=ANY(?)) ranked WHERE rn<=12 ORDER BY restaurant_id,rn""",(ids,)):
-        reviews[x["restaurant_id"]].append(dict(name=x["name"].split()[0]+"." if x["name"].strip() else "Customer",
-            stars=x["food"],text=x["text"],when=datetime.fromtimestamp(x["delivered_at"]/1000,IST).strftime("%d %b %Y")))
-    for x in rows(db,"SELECT restaurant_id,data FROM restaurant_resources WHERE restaurant_id=ANY(?) AND kind='offer' ORDER BY id",(ids,)):
+    ratings={r["restaurant_id"]:r for r in rows(db,"""SELECT restaurant_id,food_sum::numeric/nullif(rating_count,0) v,rating_count n
+        FROM restaurant_rating_summary WHERE restaurant_id=ANY(?)""",(ids,))}
+    if menu_limit is None:
+        for x in rows(db,"""SELECT * FROM (SELECT o.restaurant_id,a.food,a.text,u.name,o.delivered_at,
+            row_number() OVER (PARTITION BY o.restaurant_id ORDER BY o.id DESC) rn
+            FROM ratings a JOIN orders o ON o.id=a.order_id JOIN users u ON u.id=o.customer_id
+            WHERE o.restaurant_id=ANY(?)) ranked WHERE rn<=12 ORDER BY restaurant_id,rn""",(ids,)):
+            reviews[x["restaurant_id"]].append(dict(name=x["name"].split()[0]+"." if x["name"].strip() else "Customer",
+                stars=x["food"],text=x["text"],when=datetime.fromtimestamp(x["delivered_at"]/1000,IST).strftime("%d %b %Y")))
+    offer_query="SELECT restaurant_id,data FROM restaurant_resources WHERE restaurant_id=ANY(?) AND kind='offer' ORDER BY id" if menu_limit is None else """SELECT o.restaurant_id,o.data FROM unnest(?::bigint[]) rid(id) CROSS JOIN LATERAL
+        (SELECT restaurant_id,data FROM restaurant_resources WHERE restaurant_id=rid.id AND kind='offer' AND data::jsonb->>'on'='true' ORDER BY id LIMIT 1) o"""
+    for x in rows(db,offer_query,(ids,)):
         offers[x["restaurant_id"]].append(load(x["data"]))
     radius=settings(db)["radius"]; result=[]
     for r in restaurants:
@@ -208,6 +226,11 @@ def serviceable(db,r,addr):
     if s["zones"].get(p["area"]) is False or s["zones"].get(addr.get("area")) is False: fail("Delivery area is closed",409)
     zones=zone_rules(db,p,addr)
     if any(not z["enabled"] for z in zones): fail("Delivery zone is closed",409)
+    from .phase1 import boundary_allows
+    for zone in zones:
+        for place in (p,addr):
+            if str(place.get("area","")).strip().casefold()==zone["area_key"] and not boundary_allows(db,zone["id"],place.get("coordinates")):
+                fail("Location is outside the configured delivery boundary or is not mapped",409)
     radius=min([s["radius"],*(float(z["radius_km"]) for z in zones)])
     if p.get("coordinates") and addr.get("coordinates"):
         km=distance(p["coordinates"],addr["coordinates"])

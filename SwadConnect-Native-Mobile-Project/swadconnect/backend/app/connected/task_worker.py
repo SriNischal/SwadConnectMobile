@@ -2,7 +2,7 @@
 
 The Postgres queue survives Redis and worker loss. Claims use short READ COMMITTED
 transactions, SKIP LOCKED, fencing tokens, capped retries and leases. Run multiple workers
-if desired; only one claims a given job. Financial operations are deliberately not queued.
+if desired; only one claims a given job. Financial mutations are deliberately not queued; reconciliation collects read-only evidence.
 """
 import logging
 import time
@@ -82,6 +82,8 @@ def run_once():
     try:
         if job["kind"]!="maintenance":raise ValueError("Unknown job kind")
         maintenance()
+        from .reconciliation import collect_batch
+        collect_batch()
     except Exception as exc:
         # Do not persist provider responses, credentials, SQL, or user data in errors.
         log.warning("Job %s failed (%s)",job["id"],type(exc).__name__)

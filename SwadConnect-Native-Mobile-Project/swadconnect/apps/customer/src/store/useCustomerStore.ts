@@ -251,11 +251,11 @@ export function applyConnectedState(snapshot:ServerState, initial:boolean) {
   const loc=addr && (initial||next.addressId!==before.addressId) ? {deliveryLocation:knownLocation(addr),city:knownLocation(addr).city} : {};
   useCustomer.setState({...next,...loc,...(initial?{cart:{restaurantId:null,lines:[]},coupon:null,tip:0,donate:false}:{}),signedOut:false});
 }
-export function resetConnectedState(){RESTAURANTS.splice(0);DELIVERY_ZONES.splice(0);LEGACY_CLOSED_ZONES.splice(0);useCustomer.setState({...DEFAULTS,foodPreference:null,addresses:[],addressId:'',orders:[],favourites:[],favouriteDishes:[],cart:{restaurantId:null,lines:[]},wallet:0,notifications:[],signedOut:true});}
+export function resetConnectedState(){RESTAURANTS.splice(0);DELIVERY_ZONES.splice(0);LEGACY_CLOSED_ZONES.splice(0);useCustomer.setState({...DEFAULTS,accountSummary:undefined,foodPreference:null,addresses:[],addressId:'',orders:[],favourites:[],favouriteDishes:[],cart:{restaurantId:null,lines:[]},wallet:0,notifications:[],signedOut:true});}
 if(CONNECTED){
   connected.setViewContext(initial=>{
     const s=useCustomer.getState();
-    return {...(!initial?{city:s.deliveryLocation.city}:{}),...(s.cart.restaurantId?{cart_restaurant:s.cart.restaurantId}:{})};
+    return {bounded_catalogue:"true",...(!initial?{city:s.deliveryLocation.city}:{}),...(s.cart.restaurantId?{cart_restaurant:s.cart.restaurantId}:{})};
   });
   useCustomer.setState({
     signOut:()=>{void connected.signOut();},

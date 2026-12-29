@@ -134,6 +134,7 @@ export interface Notification {
 
 export interface CustomerData {
   pastRestaurantIds?:string[];
+  accountSummary?:{orders:number;savings:number};
   foodPreference?:{diet:string;budget:number;allergens:boolean}|null;
   theme: Theme;
   lang: Lang;

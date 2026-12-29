@@ -33,6 +33,7 @@ from app.connected.customer_ops import router as customer_ops
 from app.connected.partner_ops import router as partner_ops
 from app.connected.rider_ops import router as rider_ops
 from app.connected.admin_ops import router as admin_ops
+from app.connected.phase1 import router as phase1
 from app.connected import cache
 from app.connected.scale_config import postgis_enabled
 
@@ -95,11 +96,32 @@ def create_app():
     def health():
         with transaction() as db: one(db,"SELECT 1")
         return {"status":"ok","database":"postgresql","environment":"local-connected","redis":cache.status(),"postgis":"enabled" if postgis_enabled() else "disabled","realtime":"listening" if app.state.realtime.connected else "fallback"}
+    @app.get("/ready",tags=["Health"])
+    def ready():
+        # Deployment probes fail closed on declared required dependencies. Local
+        # developer installs may intentionally run without optional providers.
+        checks={}
+        try:
+            with transaction() as db:
+                checks["database"]=bool(one(db,"SELECT 1"))
+                checks["schema"]=bool(one(db,"SELECT 1 FROM swad_schema_migrations WHERE version=12"))
+                if enabled("SWAD_PHASE1_REQUIRE_POSTGIS"):
+                    checks["postgis"]=postgis_enabled() and bool(one(db,"SELECT 1 FROM pg_extension WHERE extname='postgis'"))
+                if enabled("SWAD_PHASE1_REQUIRE_WORKER"):
+                    from app.connected.db import now
+                    checks["worker"]=bool(one(db,"SELECT 1 FROM background_jobs WHERE kind='maintenance' AND status='done' AND finished_at>? LIMIT 1",(now()-180000,)))
+        except Exception:
+            checks["database"]=False
+        if enabled("SWAD_PHASE1_REQUIRE_REDIS") or enabled("SWAD_REQUIRE_SHARED_AUTH_LIMITS") or enabled("SWAD_WS_REQUIRE_REDIS"):
+            checks["redis"]=cache.status()=="ok"
+        ok=bool(checks) and all(checks.values())
+        return JSONResponse({"status":"ready" if ok else "not_ready","checks":checks},200 if ok else 503)
     app.include_router(security_ops,prefix="/api/v1")
     app.include_router(photos,prefix="/api/v1")
     app.include_router(pagination,prefix="/api/v1")
     app.include_router(views,prefix="/api/v1")
     app.include_router(phase3,prefix="/api/v1")
+    app.include_router(phase1,prefix="/api/v1")
     app.include_router(customer_ops,prefix="/api/v1")
     app.include_router(partner_ops,prefix="/api/v1")
     app.include_router(rider_ops,prefix="/api/v1")

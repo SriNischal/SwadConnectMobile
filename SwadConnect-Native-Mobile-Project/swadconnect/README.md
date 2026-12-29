@@ -204,3 +204,6 @@ All four connected apps use verified-mobile SMS sign-in and recovery. See [OTP a
 
 ## Phase 6 security and capacity readiness
 See [Phase 6 implementation and deployment guide](docs/phase6-security-scalability.md) for mandatory staging security settings, MFA enrollment and recovery, new database migrations, replica and pool configuration, safe load profiles, tests and remaining production gates.
+
+### Phase 1 deployment-readiness upgrade
+See [Phase 1 deployment-readiness guide](docs/phase1-deployment-readiness.md) for migration 012, bounded customer discovery, delivery polygons, rating rollups, payment reconciliation evidence, readiness checks, test scope and deployment gates. This update retains the Phase 6 mobile project; rebuild mobile packages from the updated source.

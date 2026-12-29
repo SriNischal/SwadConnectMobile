@@ -1,8 +1,11 @@
 import { CONNECTED, connected } from '../services/connected';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Empty, Modal, useToast } from '@swad/ui';
+import { Empty, Modal, useToast, useServerPage, ServerPageControls } from '@swad/ui';
 import { localFood, localSuggestions, restaurantsForLocation, shownPrice } from '../lib/nearby';
+import { knownLocation } from '../data/locations';
+import { RESTAURANTS } from '../data/catalog';
+import type { Dish, Restaurant } from '../types';
 import { CRAVINGS, PROMOS, cravingImg } from '../data/content';
 import { img } from '../data/images';
 import { useCustomer } from '../store/useCustomerStore';
@@ -41,9 +44,31 @@ export default function Home() {
   const [f, setF] = useState<KitchenFilters>(DEFAULT_FILTERS);
   useEffect(()=>{setF(DEFAULT_FILTERS);setAllRestaurants(false);setAllCuisines(false);},[s.deliveryLocation]);
 
-  const inCity=restaurantsForLocation(s.deliveryLocation);
-  const visibleKitchens=inCity.filter(r=>!s.vegMode||r.menu.some(d=>d.diet==='veg'));
-  const kitchens=filterKitchens(inCity,f,s.vegMode);
+  const locData=knownLocation(s.deliveryLocation);
+  const filters={city:locData.city,area:locData.area,lat:locData.coordinates?.lat,lng:locData.coordinates?.lng,veg:s.vegMode?'true':undefined};
+  type DiscoveryItem={restaurant:Restaurant;dish:Dish|null};
+  const nearby=useServerPage<DiscoveryItem>(connected,'/customer/discovery/page',{...filters,kind:'restaurants',preview:'true',limit:12,
+    q:f.craving==='pure veg'||f.craving==='high protein'?undefined:f.craving??undefined,
+    veg:s.vegMode||f.diet==='veg'?'true':undefined,egg:f.diet==='egg'?'true':undefined,
+    pure_veg:f.pureVeg||f.craving==='pure veg'?'true':undefined,high_protein:f.protein||f.craving==='high protein'?'true':undefined,
+    rated4:f.rated4?'true':undefined,under30:f.under30?'true':undefined,offers:f.offers?'true':undefined,sort:f.sort},CONNECTED);
+  const affordable=useServerPage<DiscoveryItem>(connected,'/customer/discovery/page',{...filters,kind:'dishes',min_price:99,max_price:199,limit:12},CONNECTED);
+  const proteins=useServerPage<DiscoveryItem>(connected,'/customer/discovery/page',{...filters,kind:'dishes',min_protein:25,limit:12},CONNECTED);
+  const inCity=CONNECTED?nearby.items.map(x=>x.restaurant):restaurantsForLocation(s.deliveryLocation);
+  // Keep a compact lookup for cart labels on home; a cart/restaurant view
+  // still reloads the complete selected kitchen from the server.
+  useEffect(()=>{
+    if(!CONNECTED)return;
+    const current=new Map(RESTAURANTS.filter(r=>r.id===s.cart.restaurantId).map(r=>[r.id,r]));
+    for(const x of [...nearby.items,...affordable.items,...proteins.items]){
+      const existing=current.get(x.restaurant.id);
+      if(!existing)current.set(x.restaurant.id,{...x.restaurant,menu:[...x.restaurant.menu,...(x.dish?[x.dish]:[])]});
+      else if(x.dish&&!existing.menu.some(d=>d.id===x.dish?.id))current.set(existing.id,{...existing,menu:[...existing.menu,x.dish]});
+    }
+    RESTAURANTS.splice(0,RESTAURANTS.length,...current.values());
+  },[nearby.items,affordable.items,proteins.items,s.cart.restaurantId]);
+  const visibleKitchens=CONNECTED?inCity:inCity.filter(r=>!s.vegMode||r.menu.some(d=>d.diet==='veg'));
+  const kitchens=CONNECTED?inCity:filterKitchens(inCity,f,s.vegMode);
   const area=s.deliveryLocation.area||s.city;
   const live=s.orders.find(o=>isLive(o,now));
   const orderedIds=new Set(CONNECTED?(s.pastRestaurantIds??[]):s.orders.filter(o=>!o.cancelled).map(o=>o.restaurantId));
@@ -52,9 +77,9 @@ export default function Home() {
   const pref=CONNECTED?s.foodPreference:null;
   const preferredScore=(d:import('../types').Dish)=>Number(!!pref&&shownPrice(d)<=pref.budget)+2*Number(!!pref&&(pref.diet==='Vegetarian'&&d.diet==='veg'||pref.diet==='Egg allowed'&&d.diet!=='nonveg'||pref.diet==='High protein'&&(d.protein??0)>=20));
   const suggested= pref ? localFood(visibleKitchens,s.vegMode).slice().sort((a,b)=>preferredScore(b.d)-preferredScore(a.d)||Number(!!b.d.bestseller)-Number(!!a.d.bestseller)||a.r.distanceKm-b.r.distanceKm).slice(0,12):localSuggestions(visibleKitchens,s.vegMode);
-  const protein=food.filter(({d})=>(d.protein??0)>=25).sort((a,b)=>a.r.distanceKm-b.r.distanceKm||(b.d.protein??0)-(a.d.protein??0)).slice(0,12);
-  const budget=food.filter(({d})=>shownPrice(d)<=199&&shownPrice(d)>=99).sort((a,b)=>a.r.distanceKm-b.r.distanceKm||shownPrice(a.d)-shownPrice(b.d)).slice(0,12);
-  const cravings=CRAVINGS.filter(c=>visibleKitchens.some(r=>matchesText(r,c.match))&&(!s.vegMode||c.match!=='butter chicken'));
+  const protein=CONNECTED?proteins.items.flatMap(x=>x.dish?[{r:x.restaurant,d:x.dish}]:[]):food.filter(({d})=>(d.protein??0)>=25).sort((a,b)=>a.r.distanceKm-b.r.distanceKm||(b.d.protein??0)-(a.d.protein??0)).slice(0,12);
+  const budget=CONNECTED?affordable.items.flatMap(x=>x.dish&&shownPrice(x.dish)<=199&&shownPrice(x.dish)>=99?[{r:x.restaurant,d:x.dish}]:[]):food.filter(({d})=>shownPrice(d)<=199&&shownPrice(d)>=99).sort((a,b)=>a.r.distanceKm-b.r.distanceKm||shownPrice(a.d)-shownPrice(b.d)).slice(0,12);
+  const cravings=CRAVINGS.filter(c=>(CONNECTED||visibleKitchens.some(r=>matchesText(r,c.match)))&&(!s.vegMode||c.match!=='butter chicken'));
   const toggle = (k: keyof KitchenFilters) => setF((x) => ({ ...x, [k]: !x[k] }));
   const promo = PROMOS[offerIndex];
   const offerImages = s.vegMode?(['vegBiryani','thali','southPlatter'] as const):(['biryaniBowl','biryaniServe','southPlatter'] as const);
@@ -86,8 +111,10 @@ export default function Home() {
         </div></div>
         </div>
       </section>}
-      {inCity.length===0&&<section className="card no-local-restaurants"><h2>No restaurants available in {area} yet</h2><p className="m">You can save this address. {CONNECTED?'Approved kitchens appear here when they are accepting orders in your delivery area.':'The sample catalogue currently has restaurants only in selected areas of Delhi NCR, Hyderabad and Vijayawada.'}</p><button className="btn" onClick={()=>setLoc(true)}>Change delivery location</button></section>}
+      {inCity.length===0&&!activeFilters&&!(CONNECTED&&(nearby.controls.loading||nearby.controls.error))&&<section className="card no-local-restaurants"><h2>No restaurants available in {area} yet</h2><p className="m">You can save this address. {CONNECTED?'Approved kitchens appear here when they are accepting orders in your delivery area.':'The sample catalogue currently has restaurants only in selected areas of Delhi NCR, Hyderabad and Vijayawada.'}</p><button className="btn" onClick={()=>setLoc(true)}>Change delivery location</button></section>}
 
+      {CONNECTED&&nearby.controls.loading&&!inCity.length&&<p role="status" className="m">Finding nearby restaurants…</p>}
+      {CONNECTED&&nearby.controls.error&&<p role="alert" className="m">{nearby.controls.error} <button className="link" onClick={nearby.controls.retry}>Retry</button></p>}
       {s.vegMode && (
         <div className="vegbar">
           <Icon name="leaf" style={{ color: 'var(--veg)' }} /> Veg mode is on. Only vegetarian dishes are shown.
@@ -124,9 +151,9 @@ export default function Home() {
         {protein.length>0&&<a href="#protein"><Img src={protein.find(({d})=>d.img)?.d.img} alt=""/><span><Icon name="dumbbell"/> High protein</span></a>}
       </nav>}
 
-      {inCity.length>0&&<section className="section restaurants-section" id="kitchens">
+      {(CONNECTED||inCity.length>0)&&<section className="section restaurants-section" id="kitchens">
         <div className="head restaurants-head">
-          <div><h3 className="big">{f.craving ? `${f.craving.replace(/\b\w/g, c=>c.toUpperCase())} in ${area}` : `Restaurants near ${area}`}</h3><p className="lead">{kitchens.length} restaurants · {s.deliveryLocation.coordinates?'Estimated distance':'City-centre estimates'}</p></div>
+          <div><h3 className="big">{f.craving ? `${f.craving.replace(/\b\w/g, c=>c.toUpperCase())} in ${area}` : `Restaurants near ${area}`}</h3><p className="lead">{kitchens.length} restaurants {CONNECTED?"on this page":""} · {s.deliveryLocation.coordinates?'Estimated distance':'City-centre estimates'}</p></div>
           <button className="btn alt filter-trigger" aria-haspopup="dialog" onClick={()=>setFiltersOpen(true)}><Icon name="sliders"/> Filters{activeFilters>0&&<span className="active-count">{activeFilters}</span>}</button>
         </div>
         <div className="quick-filters">
@@ -139,15 +166,18 @@ export default function Home() {
         {kitchens.length ? <>
           <div className={`rcard-grid home-restaurants ${allRestaurants?'expanded':''}`}>{kitchens.map(r=><RestaurantCard key={r.id} r={r}/>)}</div>
           {kitchens.length>4&&<button className="btn alt all-restaurants" aria-expanded={allRestaurants} onClick={()=>setAllRestaurants(!allRestaurants)}>{allRestaurants?'Show fewer restaurants':`View all ${kitchens.length} restaurants`} <Icon name={allRestaurants?'chevron':'arrowR'}/></button>}
-        </> : <Empty>No kitchens match these filters. <button className="link" onClick={()=>setF(DEFAULT_FILTERS)}>Clear filters</button></Empty>}
+        </> : <Empty>{CONNECTED&&nearby.controls.loading?"Loading restaurants…":"No kitchens match these filters."} <button className="link" onClick={()=>setF(DEFAULT_FILTERS)}>Clear filters</button></Empty>}
         {!s.deliveryLocation.coordinates&&<p className="distance-note"><Icon name="pin"/> Distances are estimated from the city centre. Choose a mapped area or use GPS for closer results.</p>}
       </section>}
 
+      {CONNECTED&&<><ServerPageControls page={nearby.controls} count={inCity.length} noun="restaurants"/><p className="m">Filters and sorting apply across available restaurants. <Link to="/search">Search all nearby dishes and restaurants</Link>.</p></>}
       {pastRestaurants.length>0&&<section className="section"><h3 className="big">Order again</h3><div className="food-grid">{pastRestaurants.map(r=><MiniCard key={r.id} r={r} note="Reorder from Orders"/>)}</div></section>}
       {suggested.length>0&&<FoodCollection id="suggested" key={`suggested-${area}`} title="Picked for you" description={`Popular dishes from restaurants near ${area}`}>{suggested.map(({d,r})=><SuggestedFoodCard key={d.id} dish={d} restaurant={r} showDistance/>)}</FoodCollection>}
       {budget.length>0&&<FoodCollection id="value" key={`budget-${area}`} title="Meals under ₹199">{budget.map(({d,r})=><SuggestedFoodCard key={d.id} dish={d} restaurant={r} showDistance/>)}</FoodCollection>}
       {protein.length>0&&<FoodCollection id="protein" key={`protein-${area}`} title="High-protein picks near you" description="25 g or more protein per serving">{protein.map(({d,r})=><SuggestedFoodCard key={d.id} dish={d} restaurant={r} protein showDistance/>)}</FoodCollection>}
 
+      {CONNECTED&&<p className="m"><Link to="/orders">View all past orders and reorder</Link></p>}
+      {CONNECTED&&<div className="section"><Link className="btn alt" to="/search?budget=199">Explore meals under ₹199</Link> <Link className="btn alt" to="/search?protein=1">Explore high-protein dishes</Link></div>}
       {visibleKitchens.length>0&&<section className="section home-actions-section" aria-label="Ordering options">
         <h3 className="big">More ways to order</h3>
         <div className="home-actions">

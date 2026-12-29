@@ -206,4 +206,6 @@ def background_jobs(request:Request):
     with transaction() as db:
         actor(db,request,"admin")
         return {"counts":{r["status"]:r["n"] for r in rows(db,"SELECT status,count(*) n FROM background_jobs GROUP BY status")},
+                "lastMaintenance":one(db,"SELECT max(finished_at) at FROM background_jobs WHERE kind='maintenance' AND status='done'")["at"],
+                "pushCounts":{r["status"]:r["n"] for r in rows(db,"SELECT status,count(*) n FROM push_queue WHERE status IN ('pending','sending','failed') GROUP BY status")},
                 "recent":rows(db,"SELECT id,kind,status,attempts,created_at,finished_at,last_error FROM background_jobs ORDER BY id DESC LIMIT 25")}

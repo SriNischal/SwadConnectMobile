@@ -1,0 +1,55 @@
+{
+  "fixture": {
+    "restaurants": 251,
+    "dishes": 8001
+  },
+  "concurrency": 3,
+  "elapsedSeconds": 1.37,
+  "codes": {
+    "200": 36
+  },
+  "results": [
+    {
+      "path": "/ready",
+      "requests": 6,
+      "p50Ms": 99.42,
+      "p95Ms": 160.37,
+      "maxBytes": 72
+    },
+    {
+      "path": "/api/v1/customer/discovery/page?city=Hyderabad&area=Madhapur&lat=17.44&lng=78.39&kind=restaurants&preview=true&limit=12",
+      "requests": 6,
+      "p50Ms": 186.76,
+      "p95Ms": 374.73,
+      "maxBytes": 29324
+    },
+    {
+      "path": "/api/v1/customer/discovery/page?city=Hyderabad&area=Madhapur&lat=17.44&lng=78.39&kind=dishes&search_mode=keywords&q=tomato+meal&limit=12",
+      "requests": 6,
+      "p50Ms": 142.69,
+      "p95Ms": 153.57,
+      "maxBytes": 9162
+    },
+    {
+      "path": "/api/v1/customer/discovery/page?city=Hyderabad&area=Madhapur&lat=17.44&lng=78.39&min_price=99&max_price=199&limit=12",
+      "requests": 6,
+      "p50Ms": 142.81,
+      "p95Ms": 195.38,
+      "maxBytes": 9159
+    },
+    {
+      "path": "/api/v1/customer/view?path=/&city=Hyderabad&bounded_catalogue=true",
+      "requests": 6,
+      "p50Ms": 38.61,
+      "p95Ms": 56.69,
+      "maxBytes": 494
+    },
+    {
+      "path": "/api/v1/customer/favourites/page?city=Hyderabad&area=Madhapur&lat=17.44&lng=78.39&kind=dishes",
+      "requests": 6,
+      "p50Ms": 22.18,
+      "p95Ms": 34.84,
+      "maxBytes": 1071
+    }
+  ]
+}
