@@ -8,7 +8,10 @@ from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field
 from .domain import *
 from .actions import *
-from .security import actor, session, verify_password, token_hash, create_user
+from .security import actor, session, verify_password, token_hash, create_user, event
+from . import mfa
+from .rate_limit import allow
+import hashlib
 from .dish_images import dish_photo
 
 router=APIRouter()
@@ -28,6 +31,7 @@ class Login(BaseModel):
     role: Role
     email: str=Field(max_length=254)
     password: str=Field(max_length=128)
+    totp_code: str|None=Field(default=None,pattern=r"^\d{6}$")
 
 
 class Command(BaseModel):
@@ -47,6 +51,7 @@ def provision(db,u,restaurant_name=""):
 _limit=defaultdict(deque);_lock=Lock()
 def throttle(request,key,max_count=15):
     ip=request.client.host if request.client else "unknown"
+    if not key.startswith("otp-") and not allow(ip,key,max_count):raise HTTPException(429,"Too many requests. Wait one minute.",headers={"Retry-After":"60"})
     with _lock:
         k=(ip,key);q=_limit[k];t=time.monotonic()
         while q and q[0]<t-60:q.popleft()
@@ -63,17 +68,37 @@ def register(body:Register,request:Request):
     with transaction(True) as db:
         u=create_user(db,body.email,body.name,body.password,body.role)
         provision(db,u,body.restaurant_name)
-        return session(db,u)
+        return session(db,u,request,"password")
 
 
 @router.post("/auth/login",tags=["Authentication"])
 def login(body:Login,request:Request):
     throttle(request,"login",30)
+    email=body.email.strip().lower()
+    # Shared (Redis when available) per-IP plus per-account limits resist password spraying.
+    peer=request.client.host if request.client else "unknown"
+    identity=hashlib.sha256((body.role+":"+email).encode()).hexdigest()
+    if not allow(peer,"password-login-ip",30) or not allow(identity,"password-login-account",10):
+        raise HTTPException(429,"Too many sign-in attempts. Wait one minute.",headers={"Retry-After":"60"})
+    result=None;failure="Incorrect credentials or account unavailable"
     with transaction(True) as db:
-        u=one(db,"SELECT * FROM users WHERE lower(email)=?",(body.email.strip().lower(),))
-        if not u or u["blocked"] or u["role"]!=body.role or not verify_password(body.password,u["password"]):
-            raise HTTPException(401,"Incorrect credentials or account unavailable")
-        return session(db,u)
+        u=one(db,"SELECT * FROM users WHERE lower(email)=?",(email,))
+        # Do equivalent password work for a missing account; no account-specific response.
+        valid=verify_password(body.password,u["password"] if u else "00"*16+":"+"00"*64)
+        if not u or u["blocked"] or u["role"]!=body.role or not valid:
+            if u and u["role"]==body.role: event(db,u["id"],"sign_in_failed")
+        elif mfa.protected(db,u):
+            rec=mfa.factor(db,u["id"])
+            if not rec or not rec["enabled"]:
+                failure="Admin authenticator enrollment required. Contact the backend administrator."
+                event(db,u["id"],"mfa_enrollment_required")
+            elif not mfa.check(db,rec,body.totp_code):
+                failure="Enter a valid, unused authenticator code"
+                event(db,u["id"],"mfa_failed")
+            else:result=session(db,u,request,"password_totp")
+        else:result=session(db,u,request,"password")
+    if result is None:raise HTTPException(401,failure)
+    return result
 
 
 @router.get("/auth/me",tags=["Authentication"],dependencies=[bearer])

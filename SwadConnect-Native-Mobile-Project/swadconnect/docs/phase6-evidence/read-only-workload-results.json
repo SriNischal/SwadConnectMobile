@@ -1,0 +1,183 @@
+[
+  {
+    "profile": "endurance",
+    "short_local_profile": true,
+    "paths": [
+      "/health",
+      "/api/v1/customer/catalogue/page?limit=20",
+      "/api/v1/customer/orders/page?limit=20"
+    ],
+    "stages": [
+      {
+        "duration_s": 3.04,
+        "virtual_users": 4,
+        "requests": 12,
+        "requests_per_second": 3.95,
+        "status_counts": {
+          "200": 12
+        },
+        "error_rate": 0.0,
+        "p50_ms": 12.65,
+        "p95_ms": 57.91,
+        "p99_ms": 57.91,
+        "latency_samples": 12
+      }
+    ]
+  },
+  {
+    "profile": "load",
+    "short_local_profile": true,
+    "paths": [
+      "/health",
+      "/api/v1/customer/catalogue/page?limit=20",
+      "/api/v1/customer/orders/page?limit=20"
+    ],
+    "stages": [
+      {
+        "duration_s": 3.03,
+        "virtual_users": 4,
+        "requests": 12,
+        "requests_per_second": 3.96,
+        "status_counts": {
+          "200": 12
+        },
+        "error_rate": 0.0,
+        "p50_ms": 11.73,
+        "p95_ms": 52.44,
+        "p99_ms": 52.44,
+        "latency_samples": 12
+      }
+    ]
+  },
+  {
+    "profile": "smoke",
+    "short_local_profile": true,
+    "paths": [
+      "/health",
+      "/api/v1/customer/catalogue/page?limit=20",
+      "/api/v1/customer/orders/page?limit=20"
+    ],
+    "stages": [
+      {
+        "duration_s": 3.04,
+        "virtual_users": 2,
+        "requests": 6,
+        "requests_per_second": 1.98,
+        "status_counts": {
+          "200": 6
+        },
+        "error_rate": 0.0,
+        "p50_ms": 9.6,
+        "p95_ms": 44.23,
+        "p99_ms": 44.23,
+        "latency_samples": 6
+      }
+    ]
+  },
+  {
+    "profile": "spike",
+    "short_local_profile": true,
+    "paths": [
+      "/health",
+      "/api/v1/customer/catalogue/page?limit=20",
+      "/api/v1/customer/orders/page?limit=20"
+    ],
+    "stages": [
+      {
+        "duration_s": 3.15,
+        "virtual_users": 3,
+        "requests": 9,
+        "requests_per_second": 2.86,
+        "status_counts": {
+          "200": 9
+        },
+        "error_rate": 0.0,
+        "p50_ms": 21.71,
+        "p95_ms": 170.05,
+        "p99_ms": 170.05,
+        "latency_samples": 9
+      },
+      {
+        "duration_s": 3.02,
+        "virtual_users": 4,
+        "requests": 12,
+        "requests_per_second": 3.98,
+        "status_counts": {
+          "200": 12
+        },
+        "error_rate": 0.0,
+        "p50_ms": 25.18,
+        "p95_ms": 38.68,
+        "p99_ms": 38.68,
+        "latency_samples": 12
+      },
+      {
+        "duration_s": 3.01,
+        "virtual_users": 3,
+        "requests": 9,
+        "requests_per_second": 2.99,
+        "status_counts": {
+          "200": 9
+        },
+        "error_rate": 0.0,
+        "p50_ms": 22.69,
+        "p95_ms": 61.8,
+        "p99_ms": 61.8,
+        "latency_samples": 9
+      }
+    ]
+  },
+  {
+    "profile": "stress",
+    "short_local_profile": true,
+    "paths": [
+      "/health",
+      "/api/v1/customer/catalogue/page?limit=20",
+      "/api/v1/customer/orders/page?limit=20"
+    ],
+    "stages": [
+      {
+        "duration_s": 3.03,
+        "virtual_users": 4,
+        "requests": 12,
+        "requests_per_second": 3.96,
+        "status_counts": {
+          "200": 12
+        },
+        "error_rate": 0.0,
+        "p50_ms": 26.81,
+        "p95_ms": 58.92,
+        "p99_ms": 58.92,
+        "latency_samples": 12
+      },
+      {
+        "duration_s": 3.02,
+        "virtual_users": 4,
+        "requests": 12,
+        "requests_per_second": 3.97,
+        "status_counts": {
+          "200": 12
+        },
+        "error_rate": 0.0,
+        "p50_ms": 20.84,
+        "p95_ms": 206.16,
+        "p99_ms": 206.16,
+        "latency_samples": 12
+      },
+      {
+        "duration_s": 3.01,
+        "virtual_users": 4,
+        "requests": 12,
+        "requests_per_second": 3.98,
+        "status_counts": {
+          "200": 12
+        },
+        "error_rate": 0.0,
+        "p50_ms": 15.53,
+        "p95_ms": 29.51,
+        "p99_ms": 29.51,
+        "latency_samples": 12
+      }
+    ]
+  }
+]

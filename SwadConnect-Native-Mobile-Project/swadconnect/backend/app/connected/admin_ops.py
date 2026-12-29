@@ -237,7 +237,7 @@ def audit_page(request:Request,limit:Limit=25,cursor:Cursor=None,period:Period="
         return page(db,sql,args,limit,cursor,lambda r:dict(id=r["id"],at=r["at"],action=r["action"],actorId=r["actor_id"],role=r["role"]),"a.id")
 
 @router.get(P+"/privacy")
-def privacy(request:Request,limit:Limit=25,cursor:Cursor=None,status:Literal["pending","withdrawn"]|None=None):
+def privacy(request:Request,limit:Limit=25,cursor:Cursor=None,status:Literal["pending","withdrawn","processed"]|None=None):
     with transaction() as db:
         actor(db,request,"admin")
         sql="""SELECT p.id,p.user_id,p.ticket_id,p.status,p.created_at,t.status ticket_status FROM customer_privacy_requests p

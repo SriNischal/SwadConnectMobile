@@ -143,6 +143,8 @@ class IntegrationsTest(unittest.TestCase):
             url="/api/v1/payments/webhook"
             self.assertEqual(self.c.post(url,content=event,headers={"x-razorpay-signature":"bad"}).status_code,401)
             self.assertEqual(self.c.post(url,content=event,headers={"x-razorpay-signature":hmac.new(ENV["RAZORPAY_WEBHOOK_SECRET"].encode(),event,hashlib.sha256).hexdigest()}).status_code,200)
+            signature=hmac.new(ENV["RAZORPAY_WEBHOOK_SECRET"].encode(),event,hashlib.sha256).hexdigest()
+            self.assertEqual(self.c.post(url,content=event,headers={"x-razorpay-signature":signature}).status_code,200)
             self.assertEqual(len(self.state("customer",self.customer)["orders"]),1)
             self.request(f"/admin/payments/{pid}/refund",self.admin,{"reason":"Unauthorized before cancel"},409)
             self.cmd("partner",self.partner,"acceptOrder",oid,12)

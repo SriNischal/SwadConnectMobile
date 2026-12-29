@@ -1,17 +1,19 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import PlatformTools from './pages/PlatformTools';
+const PlatformTools = lazy(() => import('./pages/PlatformTools'));
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
-import Orders from './pages/Orders';
-import Restaurants from './pages/Restaurants';
-import Riders from './pages/Riders';
-import Customers from './pages/Customers';
-import Payouts from './pages/Payouts';
-import Support from './pages/Support';
-import Settings from './pages/Settings';
+const Orders = lazy(() => import('./pages/Orders'));
+const Restaurants = lazy(() => import('./pages/Restaurants'));
+const Riders = lazy(() => import('./pages/Riders'));
+const Customers = lazy(() => import('./pages/Customers'));
+const Payouts = lazy(() => import('./pages/Payouts'));
+const Support = lazy(() => import('./pages/Support'));
+const Settings = lazy(() => import('./pages/Settings'));
 
 export default function App() {
   return (
+    <Suspense fallback={<main className="card" style={{padding:"1rem"}} role="status">Loading screen…</main>}>
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
@@ -27,5 +29,6 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+    </Suspense>
   );
 }

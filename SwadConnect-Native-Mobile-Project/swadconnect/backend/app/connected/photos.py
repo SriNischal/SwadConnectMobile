@@ -11,11 +11,11 @@ import io
 import re
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from .db import now, one, transaction, load
+from .db import now, one, transaction, load, public_read
 from .validation import fail
 
 PATH = "/api/v1/catalogue-images/"
@@ -99,12 +99,13 @@ def remove_unused_photo(db, restaurant_id, previous):
 
 
 @router.get("/catalogue-images/{image_id}", response_class=Response)
-def catalogue_image(image_id: str):
+def catalogue_image(image_id: str,request:Request):
     if not re.fullmatch(r"[a-f0-9]{32}", image_id):
         raise HTTPException(404, "Photo not found")
-    with transaction() as db:
-        photo = one(db, "SELECT content FROM catalogue_photos WHERE id=?", (image_id,))
+    photo=public_read(lambda db:one(db,"SELECT content,digest FROM catalogue_photos WHERE id=?",(image_id,)))
     if not photo:
         raise HTTPException(404, "Photo not found")
-    return Response(content=bytes(photo["content"]), media_type="image/jpeg",
-                    headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"})
+    tag='"'+photo["digest"]+'"'
+    headers={"Cache-Control":"public, max-age=300","X-Content-Type-Options":"nosniff","ETag":tag}
+    if request.headers.get("if-none-match")==tag:return Response(status_code=304,headers=headers)
+    return Response(content=bytes(photo["content"]),media_type="image/jpeg",headers=headers)

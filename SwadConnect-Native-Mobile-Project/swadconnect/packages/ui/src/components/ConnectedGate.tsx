@@ -4,6 +4,7 @@ import { isNativeMobile, type ConnectedClient, type ServerState } from '@swad/sh
 import { ToastContext, useToast } from './Toast';
 import { Modal } from './Modal';
 import { PhoneVerification } from './PhoneVerification';
+import { AccountSecurity } from './AccountSecurity';
 import { CustomerPhoneRegistration } from './CustomerPhoneRegistration';
 import { NotificationPanel } from './NotificationPanel';
 
@@ -22,7 +23,7 @@ function ActiveGate({client,apply,reset,children}:Props){
   const [ready,setReady]=useState(false);
   const [register,setRegister]=useState(false);
   const [phoneRegistration,setPhoneRegistration]=useState(false);
-  const [authPreview,setAuthPreview]=useState<'otp'|'reset'|null>(null);
+  const [authMode,setAuthMode]=useState<'otp'|'reset'|null>(null);
   const [securityOpen,setSecurityOpen]=useState(false);
   const [notificationOpen,setNotificationOpen]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -33,7 +34,7 @@ function ActiveGate({client,apply,reset,children}:Props){
   const [newShop,setNewShop]=useState('');
   const [adding,setAdding]=useState(false);
   const [epoch,setEpoch]=useState(0);
-  const [form,setForm]=useState({email:'',password:'',name:'',restaurant_name:''});
+  const [form,setForm]=useState({email:'',password:'',name:'',restaurant_name:'',totp_code:''});
   const feedback=(message:string,failed:boolean)=>{setStatus(message);setError(failed);if(failed||message==='Saved to SwadConnect')toast(message);};
   useEffect(()=>{
     client.setHandlers((s,initial)=>{
@@ -71,10 +72,17 @@ function ActiveGate({client,apply,reset,children}:Props){
   const submit=async()=>{
     setBusy(true);setStatus('');setError(false);
     try{
-      await client.authenticate(register?form:{email:form.email,password:form.password},register);
-      setStatus('Connected to SwadConnect');setForm(v=>({...v,password:''}));
+      await client.authenticate(register?{email:form.email,password:form.password,name:form.name,restaurant_name:form.restaurant_name}:{email:form.email,password:form.password,...(form.totp_code?{totp_code:form.totp_code}:{})},register);
+      setStatus('Connected to SwadConnect');setForm(v=>({...v,password:'',totp_code:''}));
     }catch(e){feedback(e instanceof Error?e.message:'Unable to connect',true);}
     finally{setBusy(false);}
+  };
+  const openAuth=(mode:'otp'|'reset')=>{
+    setForm(v=>({...v,password:'',totp_code:''}));setStatus('');setError(false);setAuthMode(mode);
+  };
+  const finishAuth=(message?:string)=>{
+    setAuthMode(null);setRegister(false);setForm(v=>({...v,password:'',totp_code:''}));
+    if(message){setStatus(message);setError(false);}
   };
   if(!signed||!ready)return <main className="connected-auth" style={{minHeight:'100dvh',display:'grid',placeItems:'center',padding:'1rem'}}>
     <section className="card" style={{width:'min(100%,30rem)',padding:'1.5rem',margin:0}}>
@@ -85,14 +93,15 @@ function ActiveGate({client,apply,reset,children}:Props){
         {register&&client.role==='partner'&&<label className="lab">Restaurant name<input value={form.restaurant_name} onChange={e=>setForm({...form,restaurant_name:e.target.value})} required/></label>}
         <label className="lab">Email address<input type="email" autoComplete="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} required/></label>
         <label className="lab">Password<input type="password" autoComplete={register?'new-password':'current-password'} minLength={8} maxLength={128} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} required/></label>
+        {client.role==='admin'&&!register&&<label className="lab">Authenticator code (if enrolled)<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.totp_code} onChange={e=>setForm({...form,totp_code:e.target.value.replace(/\D/g,'')})}/></label>}
         <button className="btn lg" disabled={busy} type="submit">{busy?'Connecting…':register?'Register':'Sign in'}</button>
-        {client.role!=='admin'&&<button className="btn alt" type="button" onClick={()=>{setRegister(!register);setStatus('');}}>{register?'Already registered? Sign in':'Create an account'}</button>}
+        {client.role!=='admin'&&<button className="btn alt" type="button" onClick={()=>{setRegister(!register);setStatus('');setError(false);setForm(v=>({...v,password:'',totp_code:''}));}} disabled={busy}>{register?'Already registered? Sign in':'Create an account'}</button>}
         {client.role==='admin'&&<p className="m">Admin accounts are created by the backend administrator.</p>}
       </form>}
       {!signed&&register&&client.role==='customer'&&<button className="btn alt" style={{marginTop:'.75rem',width:'100%'}} onClick={()=>setPhoneRegistration(true)}>Register with verified mobile</button>}
       {phoneRegistration&&client.role==='customer'&&!signed&&<Modal title="Register with verified mobile" closeLabel="Close" onClose={()=>setPhoneRegistration(false)}><CustomerPhoneRegistration client={client} onDone={()=>setPhoneRegistration(false)}/></Modal>}
-      {!signed&&!register&&<div className="sc-feature-actions" style={{marginTop:'.75rem'}}><button className="btn alt sm" type="button" onClick={()=>setAuthPreview('otp')}>Sign in with OTP</button><button className="btn alt sm" type="button" onClick={()=>setAuthPreview('reset')}>Forgot password?</button></div>}
-      {authPreview&&<Modal title={authPreview==='otp'?'Sign in with OTP':'Recover password'} closeLabel="Close" onClose={()=>setAuthPreview(null)}><PhoneVerification client={client} purpose={authPreview==='otp'?'login':'reset'} onDone={()=>setAuthPreview(null)}/></Modal>}
+      {!signed&&!register&&<div className="sc-auth-links" style={{marginTop:'.75rem'}}><button className="btn alt sm" type="button" onClick={()=>openAuth('otp')} disabled={busy}>Sign in with OTP</button><button className="btn alt sm" type="button" onClick={()=>openAuth('reset')} disabled={busy}>Forgot password?</button></div>}
+      {authMode&&<Modal title={authMode==='otp'?'Sign in with OTP':'Recover password'} closeLabel="Close" onClose={()=>setAuthMode(null)}><PhoneVerification client={client} purpose={authMode==='otp'?'login':'reset'} onDone={finishAuth}/></Modal>}
       {status&&<p role={error?'alert':'status'} style={{overflowWrap:'anywhere',color:error?'var(--bad)':'var(--mute)'}}>{status}</p>}
     </section>
   </main>;
@@ -107,7 +116,7 @@ function ActiveGate({client,apply,reset,children}:Props){
         {adding&&<form style={{display:'flex',flexWrap:'wrap',gap:'.3rem'}} onSubmit={async e=>{e.preventDefault();try{await client.command('createRestaurant',[newShop]);setAdding(false);setNewShop('');setEpoch(v=>v+1);}catch{}}}><input aria-label="New restaurant name" placeholder="Restaurant name" required value={newShop} onChange={e=>setNewShop(e.target.value)}/><button className="btn sm" type="submit" disabled={client.busy}>Register restaurant</button></form>}
       </div>}
     </div>
-    {securityOpen&&<Modal title="Account security" closeLabel="Close" onClose={()=>setSecurityOpen(false)}><PhoneVerification client={client} purpose="enroll" onDone={()=>setSecurityOpen(false)}/></Modal>}
+    {securityOpen&&<Modal title="Account security" closeLabel="Close" onClose={()=>setSecurityOpen(false)}><AccountSecurity client={client} onDone={message=>{setSecurityOpen(false);if(message){setStatus(message);setError(false);toast(message);}}}/></Modal>}
     {notificationOpen&&<Modal title="Notifications" closeLabel="Close" onClose={()=>setNotificationOpen(false)}><NotificationPanel client={client}/></Modal>}
     {/* Legacy prototype toasts cannot claim a server mutation succeeded while it is pending. */}
     <ToastContext.Provider value={m=>{if(!client.busy)toast(m);}}>

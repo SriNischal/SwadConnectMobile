@@ -12,6 +12,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from app.connected.request_security import BodyLimitMiddleware
+from app.connected.security_ops import router as security_ops
+from app.connected.scale_config import enabled
+from app.connected import field_crypto
 from app.connected.api import router
 from app.connected.auth_extensions import router as auth_extensions
 from app.connected.payments import router as payments
@@ -34,6 +39,9 @@ from app.connected.scale_config import postgis_enabled
 @asynccontextmanager
 async def lifespan(app):
     initialize()
+    field_crypto.key() # fail fast for malformed configured keys
+    if enabled("SWAD_REQUIRE_DOCUMENT_ENCRYPTION") and field_crypto.key() is None:raise RuntimeError("Document encryption requires SWAD_FIELD_ENCRYPTION_KEY")
+    if enabled("SWAD_ADMIN_MFA_REQUIRED") and field_crypto.key() is None:raise RuntimeError("Admin MFA requires SWAD_FIELD_ENCRYPTION_KEY")
     hub=Hub();app.state.realtime=hub
     task=asyncio.create_task(hub.listen())
     try:
@@ -46,28 +54,40 @@ async def lifespan(app):
         shutdown()
 
 def create_app():
-    app=FastAPI(title="SwadConnect Connected API",version="1.0.0",openapi_url="/api/v1/openapi.json",docs_url="/docs",lifespan=lifespan)
+    docs=not enabled("SWAD_DISABLE_API_DOCS")
+    app=FastAPI(title="SwadConnect Connected API",version="1.0.0",openapi_url="/api/v1/openapi.json" if docs else None,
+                docs_url="/docs" if docs else None,redoc_url="/redoc" if docs else None,lifespan=lifespan)
+    app.add_middleware(BodyLimitMiddleware)
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request,exc):
+        # Pydantic includes submitted values by default (including secrets).
+        return JSONResponse({"detail":[{"loc":e["loc"],"msg":e["msg"],"type":e["type"]} for e in exc.errors()]},422)
     origins=os.environ.get("SWAD_CORS_ORIGINS",",".join(f"http://{host}:{p}" for host in ("localhost","127.0.0.1") for p in range(5181,5185))).split(",")
     origins=[o.strip() for o in origins if o.strip()]
+    if "*" in origins:raise RuntimeError("Use explicit SWAD_CORS_ORIGINS; wildcard origins not supported")
     app.state.allowed_origins=set(origins)
-    app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type"])
+    app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type"],expose_headers=["Retry-After"])
     @app.middleware("http")
     async def no_cache(request:Request,call_next):
         start=time.perf_counter();rid=uuid.uuid4().hex
         api=request.url.path.startswith("/api/v1/")
         excluded=request.url.path.startswith(("/api/v1/food/","/api/v1/catalogue-images/")) or request.url.path=="/api/v1/payments/webhook"
-        if api and not excluded and request.method in ("GET","POST") and not await run_in_threadpool(check_ip,request):
+        if api and not excluded and request.method in ("GET","POST","PUT","PATCH","DELETE") and not await run_in_threadpool(check_ip,request):
             response=JSONResponse({"detail":"Too many requests. Please retry shortly."},429,headers={"Retry-After":"60"})
         else:
             response=await call_next(request)
         response.headers["X-Request-ID"]=rid
+        response.headers["X-Content-Type-Options"]="nosniff"
+        response.headers["X-Frame-Options"]="DENY"
+        response.headers["Referrer-Policy"]="no-referrer"
+        if enabled("SWAD_HSTS_ENABLED"):response.headers["Strict-Transport-Security"]="max-age=31536000"
         if api and not excluded:
             route=getattr(request.scope.get("route"),"path","unmatched")
             logging.getLogger("swad.api").info("request_id=%s method=%s route=%s status=%s duration_ms=%.1f",rid,request.method,route,response.status_code,(time.perf_counter()-start)*1000)
         if request.url.path.startswith("/api"):
             if request.url.path.startswith("/api/v1/food/") and response.status_code in (200,304):
                 response.headers["Cache-Control"]="public, max-age=86400"
-            elif not (request.url.path.startswith("/api/v1/catalogue-images/") and response.status_code==200):
+            elif not (request.url.path.startswith("/api/v1/catalogue-images/") and response.status_code in (200,304)):
                 response.headers["Cache-Control"]="no-store"
             response.headers["X-Content-Type-Options"]="nosniff"
         return response
@@ -75,6 +95,7 @@ def create_app():
     def health():
         with transaction() as db: one(db,"SELECT 1")
         return {"status":"ok","database":"postgresql","environment":"local-connected","redis":cache.status(),"postgis":"enabled" if postgis_enabled() else "disabled","realtime":"listening" if app.state.realtime.connected else "fallback"}
+    app.include_router(security_ops,prefix="/api/v1")
     app.include_router(photos,prefix="/api/v1")
     app.include_router(pagination,prefix="/api/v1")
     app.include_router(views,prefix="/api/v1")

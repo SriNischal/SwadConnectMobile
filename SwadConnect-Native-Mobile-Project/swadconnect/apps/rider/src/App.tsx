@@ -1,15 +1,17 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import RiderTools from './pages/RiderTools';
+const RiderTools = lazy(() => import('./pages/RiderTools'));
 import Layout from './components/Layout';
 import Home from './pages/Home';
-import Deliveries from './pages/Deliveries';
-import Earnings from './pages/Earnings';
-import Incentives from './pages/Incentives';
-import Profile from './pages/Profile';
-import Help from './pages/Help';
+const Deliveries = lazy(() => import('./pages/Deliveries'));
+const Earnings = lazy(() => import('./pages/Earnings'));
+const Incentives = lazy(() => import('./pages/Incentives'));
+const Profile = lazy(() => import('./pages/Profile'));
+const Help = lazy(() => import('./pages/Help'));
 
 export default function App() {
   return (
+    <Suspense fallback={<main className="card" style={{padding:"1rem"}} role="status">Loading screen…</main>}>
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Home />} />
@@ -23,5 +25,6 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+    </Suspense>
   );
 }

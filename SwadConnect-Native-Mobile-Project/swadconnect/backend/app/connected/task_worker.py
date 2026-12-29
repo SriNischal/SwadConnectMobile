@@ -58,6 +58,10 @@ def maintenance():
           SELECT digest FROM sessions WHERE expires<=? ORDER BY expires LIMIT ?)""",(t,BATCH))
         db.execute("""DELETE FROM otp_challenges WHERE id IN (
           SELECT id FROM otp_challenges WHERE expires<? ORDER BY expires LIMIT ?)""",(t-86400000,BATCH))
+        db.execute("""DELETE FROM security_events WHERE id IN (
+          SELECT id FROM security_events WHERE at<? ORDER BY at,id LIMIT ?)""",(t-90*86400000,BATCH))
+        db.execute("""DELETE FROM admin_mfa WHERE user_id IN (
+          SELECT user_id FROM admin_mfa WHERE NOT enabled AND pending_until<? LIMIT ?)""",(t,BATCH))
         db.execute("""DELETE FROM background_jobs WHERE id IN (
           SELECT id FROM background_jobs WHERE status='done' AND finished_at<? ORDER BY id LIMIT ?)""",
           (t-7*86400000,BATCH))

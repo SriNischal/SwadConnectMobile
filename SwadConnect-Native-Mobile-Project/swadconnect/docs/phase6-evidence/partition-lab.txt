@@ -1,0 +1,23 @@
+BEGIN
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+INSERT 0 1001
+ANALYZE
+EXPLAIN
+Limit  (cost=7.51..7.51 rows=2 width=34) (actual time=0.479..0.480 rows=2 loops=1)
+  Buffers: shared hit=3
+  ->  Sort  (cost=7.51..7.51 rows=2 width=34) (actual time=0.461..0.462 rows=2 loops=1)
+        Sort Key: swad_phase6_partition_lab.at DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=3
+        ->  Seq Scan on swad_phase6_partition_lab_2027_01 swad_phase6_partition_lab  (cost=0.00..7.50 rows=2 width=34) (actual time=0.444..0.456 rows=2 loops=1)
+              Filter: ((at >= '2027-01-01 00:00:00+00'::timestamp with time zone) AND (at < '2027-02-01 00:00:00+00'::timestamp with time zone) AND (account_id = 12))
+              Rows Removed by Filter: 255
+              Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=77
+Planning Time: 1.479 ms
+Execution Time: 0.523 ms
+ROLLBACK

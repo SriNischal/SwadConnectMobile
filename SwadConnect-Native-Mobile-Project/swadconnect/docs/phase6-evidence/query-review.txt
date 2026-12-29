@@ -1,0 +1,289 @@
+BEGIN
+SELECT 56
+spatial_ref_sys | 8500 | 0 | None
+swad_schema_migrations | 13 | 0 | None
+security_events | 8 | 0 | None
+sessions | 5 | 1 | None
+users | 4 | 0 | None
+audit_log | 2 | 0 | None
+platform_settings | 1 | 0 | None
+admin_mfa | 1 | 2 | None
+rider_profiles | 1 | 0 | None
+restaurants | 1 | 1 | None
+notifications | 1 | 0 | None
+customer_profiles | 1 | 0 | None
+coupon_redemptions | 0 | 0 | None
+rider_verification_requests | 0 | 0 | None
+cash_records | 0 | 0 | None
+tickets | 0 | 0 | None
+platform_coupons | 0 | 0 | None
+delivery_zones | 0 | 0 | None
+restaurant_verification_documents | 0 | 0 | None
+feature_preferences | 0 | 0 | None
+order_events | 0 | 0 | None
+rider_shift_sessions | 0 | 0 | None
+feature_submission_keys | 0 | 0 | None
+settlements | 0 | 0 | None
+payment_intents | 0 | 0 | None
+background_jobs | 0 | 0 | None
+reward_referrals | 0 | 0 | None
+verified_phones | 0 | 0 | None
+ratings | 0 | 0 | None
+favourites | 0 | 0 | None
+scheduled_orders | 0 | 0 | None
+feature_requests | 0 | 0 | None
+customer_privacy_requests | 0 | 0 | None
+admin_order_cases | 0 | 0 | None
+rider_locations | 0 | 0 | None
+rider_release_requests | 0 | 0 | None
+push_devices | 0 | 0 | None
+orders | 0 | 0 | None
+dish_inventory | 0 | 0 | None
+addresses | 0 | 0 | None
+otp_challenges | 0 | 0 | None
+delivery_rejections | 0 | 0 | None
+rider_delivery_updates | 0 | 0 | None
+payment_events | 0 | 0 | None
+restaurant_resources | 0 | 0 | None
+stock_reservations | 0 | 0 | None
+group_members | 0 | 0 | None
+reward_ledger | 0 | 0 | None
+group_orders | 0 | 0 | None
+push_queue | 0 | 0 | None
+dishes | 0 | 0 | None
+partner_operation_settings | 0 | 0 | None
+partner_order_events | 0 | 0 | None
+catalogue_photos | 0 | 0 | None
+reward_codes | 0 | 0 | None
+cash_deposits | 0 | 0 | None
+SELECT 190
+addresses | addresses_added_seq_key | 0
+addresses | addresses_customer | 3
+addresses | addresses_pkey | 0
+admin_mfa | admin_mfa_pkey | 31
+admin_order_cases | admin_order_case_history | 0
+admin_order_cases | admin_order_case_pending | 6
+admin_order_cases | admin_order_case_queue | 0
+admin_order_cases | admin_order_case_reissue | 0
+admin_order_cases | admin_order_cases_opened_by_request_key_key | 0
+admin_order_cases | admin_order_cases_pkey | 0
+audit_log | admin_audit_period | 0
+audit_log | audit_log_pkey | 0
+background_jobs | background_jobs_due | 0
+background_jobs | background_jobs_job_key_key | 0
+background_jobs | background_jobs_lease | 0
+background_jobs | background_jobs_pkey | 0
+cash_deposits | cash_deposits_cash_record_id_key | 0
+cash_deposits | cash_deposits_pending_rider | 6
+cash_deposits | cash_deposits_pkey | 0
+cash_deposits | cash_deposits_rider | 0
+cash_deposits | cash_deposits_rider_id_request_key_key | 0
+cash_deposits | cash_deposits_status | 0
+cash_records | cash_records_pkey | 0
+cash_records | cash_records_rider | 0
+cash_records | cash_records_rider_page | 0
+cash_records | rider_cash_history | 0
+catalogue_photos | catalogue_photos_pkey | 0
+catalogue_photos | catalogue_photos_restaurant_id_digest_key | 0
+coupon_redemptions | coupon_redemptions_code | 0
+coupon_redemptions | coupon_redemptions_pkey | 0
+customer_privacy_requests | admin_privacy_queue | 0
+customer_privacy_requests | customer_privacy_history | 0
+customer_privacy_requests | customer_privacy_open | 6
+customer_privacy_requests | customer_privacy_requests_pkey | 0
+customer_privacy_requests | customer_privacy_requests_ticket_id_key | 0
+customer_profiles | customer_profiles_pkey | 3
+delivery_rejections | delivery_rejections_pkey | 0
+delivery_rejections | delivery_rejections_rider | 0
+delivery_zones | delivery_zones_city_key_area_key_key | 2
+delivery_zones | delivery_zones_pkey | 0
+dish_inventory | dish_inventory_pkey | 0
+dishes | dishes_pkey | 0
+dishes | dishes_public_id_key | 0
+dishes | dishes_rest | 0
+dishes | dishes_restaurant_page | 4
+dishes | dishes_section_page | 0
+dishes | dishes_stock_page | 2
+favourites | favourites_pkey | 3
+feature_preferences | feature_preferences_pkey | 2
+feature_requests | feature_request_owner | 0
+feature_requests | feature_requests_pkey | 0
+feature_requests | feature_requests_status | 0
+feature_submission_keys | feature_submission_keys_pkey | 0
+group_members | group_member_user | 0
+group_members | group_members_pkey | 0
+group_orders | group_orders_host_id_request_key_key | 0
+group_orders | group_orders_invite_code_key | 0
+group_orders | group_orders_order_id_key | 0
+group_orders | group_orders_pkey | 0
+group_orders | group_orders_release_key_key | 0
+notifications | notifications_pkey | 0
+notifications | notifications_user | 0
+notifications | notifications_user_page | 0
+notifications | rider_notification_history | 2
+order_events | order_events_order | 0
+order_events | order_events_page | 0
+order_events | order_events_pkey | 0
+orders | admin_order_created_period | 0
+orders | admin_order_delivered_period | 8
+orders | admin_order_dispatch | 10
+orders | one_active_job | 0
+orders | orders_accept_timeout | 0
+orders | orders_created | 0
+orders | orders_customer | 0
+orders | orders_customer_id_idempotency_key | 0
+orders | orders_customer_page | 34
+orders | orders_customer_status_page | 34
+orders | orders_pkey | 0
+orders | orders_rest_created | 10
+orders | orders_rest_status_page | 0
+orders | orders_restaurant | 0
+orders | orders_restaurant_page | 6
+orders | orders_rider | 0
+orders | orders_rider_delivered_at | 0
+orders | orders_rider_page | 2
+orders | orders_status | 0
+orders | orders_status_page | 0
+orders | partner_delivered_history | 0
+orders | rider_delivered_history | 0
+orders | unassigned_order_city | 0
+otp_challenges | otp_challenges_expiry | 0
+otp_challenges | otp_challenges_pkey | 0
+otp_challenges | otp_cleanup_expiry | 0
+otp_challenges | otp_phone_time | 0
+partner_operation_settings | partner_operation_settings_pkey | 0
+partner_order_events | partner_order_events_order | 0
+partner_order_events | partner_order_events_pkey | 0
+payment_events | payment_events_pkey | 0
+payment_intents | admin_payment_queue | 0
+payment_intents | admin_payment_status_queue | 0
+payment_intents | payment_intents_created | 0
+payment_intents | payment_intents_customer | 0
+payment_intents | payment_intents_customer_id_idempotency_key | 0
+payment_intents | payment_intents_customer_time | 0
+payment_intents | payment_intents_gateway_order_id_key | 0
+payment_intents | payment_intents_gateway_payment_id_key | 0
+payment_intents | payment_intents_order_id_key | 0
+payment_intents | payment_intents_pkey | 0
+payment_intents | payment_intents_refund_id_key | 0
+payment_intents | payment_intents_status_time | 6
+platform_coupons | platform_coupons_casefold | 0
+platform_coupons | platform_coupons_pkey | 0
+platform_settings | platform_settings_pkey | 9
+push_devices | push_devices_pkey | 0
+push_devices | push_devices_session | 0
+push_devices | push_devices_user | 1
+push_queue | push_pending | 0
+push_queue | push_queue_pkey | 0
+ratings | ratings_pkey | 0
+restaurant_resources | restaurant_resources_owner_kind | 0
+restaurant_resources | restaurant_resources_pkey | 0
+restaurant_resources | restaurant_resources_scope_page | 4
+restaurant_verification_documents | restaurant_verification_documents_pkey | 0
+restaurants | restaurants_city_page | 1
+restaurants | restaurants_geo_gist | 0
+restaurants | restaurants_open | 4
+restaurants | restaurants_owner | 4
+restaurants | restaurants_pkey | 2
+restaurants | restaurants_public_id_key | 0
+restaurants | restaurants_status_page | 10
+reward_codes | reward_codes_code_key | 0
+reward_codes | reward_codes_pkey | 0
+reward_ledger | reward_ledger_pkey | 0
+reward_ledger | reward_ledger_user | 0
+reward_ledger | reward_ledger_user_id_order_id_kind_key | 0
+reward_referrals | reward_referrals_pkey | 0
+reward_referrals | reward_referrals_qualified_order_key | 0
+rider_delivery_updates | rider_delivery_updates_history | 0
+rider_delivery_updates | rider_delivery_updates_pkey | 0
+rider_locations | rider_locations_pkey | 0
+rider_profiles | rider_kyc_page | 10
+rider_profiles | rider_online_city_page | 7
+rider_profiles | rider_profiles_pkey | 2
+rider_release_requests | rider_release_history | 0
+rider_release_requests | rider_release_pending | 6
+rider_release_requests | rider_release_requests_pkey | 0
+rider_shift_sessions | rider_shift_history | 0
+rider_shift_sessions | rider_shift_open | 0
+rider_shift_sessions | rider_shift_sessions_pkey | 0
+rider_verification_requests | rider_verification_history | 0
+rider_verification_requests | rider_verification_pending | 6
+rider_verification_requests | rider_verification_requests_pkey | 0
+rider_verification_requests | rider_verification_requests_rider_id_request_key_key | 0
+scheduled_orders | scheduled_customer_page | 0
+scheduled_orders | scheduled_due | 0
+scheduled_orders | scheduled_orders_customer_id_request_key_key | 0
+scheduled_orders | scheduled_orders_order_id_key | 0
+scheduled_orders | scheduled_orders_pkey | 0
+scheduled_orders | scheduled_orders_release_key_key | 0
+scheduled_orders | scheduled_partner_page | 0
+security_events | security_events_at | 0
+security_events | security_events_owner_page | 16
+security_events | security_events_pkey | 1
+sessions | sessions_expiry | 0
+sessions | sessions_owner_expiry | 33
+sessions | sessions_pkey | 100
+sessions | sessions_public_id | 0
+sessions | sessions_user | 0
+settlements | settlements_pkey | 0
+spatial_ref_sys | spatial_ref_sys_pkey | 8500
+stock_reservations | stock_reservations_pkey | 0
+swad_schema_migrations | swad_schema_migrations_pkey | 0
+tickets | customer_ticket_history | 0
+tickets | customer_ticket_request_key | 0
+tickets | partner_ticket_history | 0
+tickets | partner_ticket_idempotency | 0
+tickets | rider_ticket_history | 0
+tickets | rider_ticket_idempotency | 0
+tickets | tickets_pkey | 0
+tickets | tickets_restaurant | 0
+tickets | tickets_status_page | 10
+tickets | tickets_user | 0
+tickets | tickets_user_page | 0
+users | users_email_casefold | 10
+users | users_email_key | 0
+users | users_pkey | 126
+users | users_role | 0
+users | users_role_page | 0
+verified_phones | verified_phones_phone_key | 0
+verified_phones | verified_phones_pkey | 1
+EXPLAIN
+Limit  (cost=12.72..12.73 rows=5 width=48) (actual time=0.169..0.171 rows=3 loops=1)
+  Buffers: shared hit=3 read=2
+  ->  Sort  (cost=12.72..12.73 rows=5 width=48) (actual time=0.169..0.169 rows=3 loops=1)
+        Sort Key: id DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=3 read=2
+        ->  Bitmap Heap Scan on security_events  (cost=4.19..12.66 rows=5 width=48) (actual time=0.164..0.165 rows=3 loops=1)
+              Recheck Cond: (user_id = 1)
+              Heap Blocks: exact=1
+              Buffers: shared hit=3 read=2
+              ->  Bitmap Index Scan on security_events_owner_page  (cost=0.00..4.19 rows=5 width=0) (actual time=0.087..0.087 rows=3 loops=1)
+                    Index Cond: (user_id = 1)
+                    Buffers: shared hit=3 read=1
+Planning:
+  Buffers: shared hit=54 read=3
+Planning Time: 0.463 ms
+Execution Time: 0.213 ms
+EXPLAIN
+Limit  (cost=0.15..8.17 rows=1 width=32) (actual time=0.125..0.126 rows=1 loops=1)
+  Buffers: shared read=2
+  ->  Index Scan using sessions_owner_expiry on sessions  (cost=0.15..8.17 rows=1 width=32) (actual time=0.124..0.125 rows=1 loops=1)
+        Index Cond: ((user_id = 1) AND (expires > 0))
+        Buffers: shared read=2
+Planning:
+  Buffers: shared hit=105 read=11
+Planning Time: 1.145 ms
+Execution Time: 0.134 ms
+EXPLAIN
+Limit  (cost=0.14..8.16 rows=1 width=40) (actual time=0.003..0.003 rows=0 loops=1)
+  Buffers: shared hit=2
+  ->  Index Only Scan using payment_intents_customer_time on payment_intents  (cost=0.14..8.16 rows=1 width=40) (actual time=0.002..0.002 rows=0 loops=1)
+        Index Cond: (customer_id = 1)
+        Heap Fetches: 0
+        Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=207 read=12
+Planning Time: 2.651 ms
+Execution Time: 0.033 ms
+ROLLBACK

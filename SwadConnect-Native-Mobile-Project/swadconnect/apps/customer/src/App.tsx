@@ -1,17 +1,19 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import Services from './pages/Services';
+const Services = lazy(() => import('./pages/Services'));
 import Layout from './components/Layout';
 import Home from './pages/Home';
-import RestaurantPage from './pages/Restaurant';
-import Search from './pages/Search';
-import Checkout from './pages/Checkout';
-import Track from './pages/Track';
-import Orders from './pages/Orders';
-import Account from './pages/Account';
-import Help from './pages/Help';
+const RestaurantPage = lazy(() => import('./pages/Restaurant'));
+const Search = lazy(() => import('./pages/Search'));
+const Checkout = lazy(() => import('./pages/Checkout'));
+const Track = lazy(() => import('./pages/Track'));
+const Orders = lazy(() => import('./pages/Orders'));
+const Account = lazy(() => import('./pages/Account'));
+const Help = lazy(() => import('./pages/Help'));
 
 export default function App() {
   return (
+    <Suspense fallback={<main className="card" style={{padding:"1rem"}} role="status">Loading screen…</main>}>
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Home />} />
@@ -27,5 +29,6 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+    </Suspense>
   );
 }

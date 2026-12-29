@@ -24,6 +24,8 @@ MIGRATIONS=Path(__file__).with_name("migrations")
 _pool=None
 _pool_url=None
 _pool_lock=RLock()
+_replica_pool=None
+_replica_url=None
 
 DEFAULT_SETTINGS = dict(comm=15, gst=18, fee=6, base=30, perkm=7, peak=20, peakFrom="18:00", peakTo="22:00", minOrder=0, radius=25, slabs=[[5,50],[8,120],[12,250]], zones={})
 
@@ -56,9 +58,10 @@ def get_pool():
             _pool.close();_pool=None
         if _pool is None:
             maximum=int(os.environ.get("SWAD_DB_POOL_MAX","10"))
-            if not 1<=maximum<=100:raise RuntimeError("SWAD_DB_POOL_MAX must be 1..100")
-            pool=ConnectionPool(url, kwargs={"row_factory":dict_row,"connect_timeout":5},
-                                min_size=1,max_size=maximum,timeout=10,max_waiting=64,open=False)
+            minimum=int(os.environ.get("SWAD_DB_POOL_MIN","1"))
+            if not 0<=minimum<=maximum<=100 or maximum<1:raise RuntimeError("DB pool requires 0<=min<=max<=100 and max>=1")
+            pool=ConnectionPool(url, kwargs={"row_factory":dict_row,"connect_timeout":5,**({"prepare_threshold":None} if os.getenv("SWAD_PGBOUNCER_TRANSACTION_MODE","").lower()=="true" else {})},
+                                min_size=minimum,max_size=maximum,timeout=10,max_waiting=64,open=False)
             try:pool.open(wait=True,timeout=12)
             except BaseException:
                 pool.close()
@@ -67,11 +70,51 @@ def get_pool():
         return _pool
 
 
+def listen_url():
+    # LISTEN needs a direct/session-mode connection, not transaction-pooled PgBouncer.
+    return os.getenv("SWAD_DB_LISTEN_URL","").strip() or database_url()
+
+def public_replica_pool():
+    global _replica_pool,_replica_url
+    url=os.getenv("SWAD_PUBLIC_READ_REPLICA_URL","").strip()
+    if not url:return None
+    with _pool_lock:
+        if _replica_pool is not None and _replica_url!=url:
+            _replica_pool.close();_replica_pool=None
+        if _replica_pool is None:
+            maximum=int(os.getenv("SWAD_REPLICA_POOL_MAX","5"))
+            if not 1<=maximum<=50:raise RuntimeError("Invalid replica pool maximum")
+            _replica_pool=ConnectionPool(url,kwargs={"row_factory":dict_row,"connect_timeout":2},min_size=0,max_size=maximum,timeout=1,max_waiting=16,open=True)
+            _replica_url=url
+        return _replica_pool
+
+def public_read(query):
+    """Only use for immutable public data. Primary fallback on miss/lag/failure.
+    Never route authentication, orders, payments, or private data to replicas.
+    """
+    try:
+        pool=public_replica_pool()
+        if pool is not None:
+            with pool.connection() as conn:
+                conn.execute("SET TRANSACTION READ ONLY")
+                conn.execute("SET LOCAL statement_timeout='1500ms'")
+                state=conn.execute("""SELECT pg_is_in_recovery() replica,
+                    EXTRACT(EPOCH FROM clock_timestamp()-pg_last_xact_replay_timestamp()) lag""").fetchone()
+                max_lag=max(0,min(60,int(os.getenv("SWAD_REPLICA_MAX_LAG_SECONDS","5"))))
+                if state["replica"] and state["lag"] is not None and 0<=state["lag"]<=max_lag:
+                    value=query(DB(conn))
+                    if value is not None:return value
+    except (psycopg.Error,PoolTimeout,ValueError):
+        pass
+    with transaction() as db:return query(db)
+
 def shutdown():
-    global _pool,_pool_url
+    global _pool,_pool_url,_replica_pool,_replica_url
     with _pool_lock:
         if _pool is not None:_pool.close()
         _pool=None;_pool_url=None
+        if _replica_pool is not None:_replica_pool.close()
+        _replica_pool=None;_replica_url=None
 
 
 class DB:
@@ -113,13 +156,16 @@ def transaction(write=False):
         with get_pool().connection() as conn:
             conn.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE" if write else
                          "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            for var,setting in (("SWAD_DB_STATEMENT_TIMEOUT_MS","statement_timeout"),("SWAD_DB_LOCK_TIMEOUT_MS","lock_timeout")):
+                limit=int(os.getenv(var,"0"))
+                if limit>0:conn.execute("SELECT set_config(%s,%s,true)",(setting,str(min(limit,1200000))))
             yield DB(conn,write)
             # Pool connection context commits on success, rolls back on exceptions.
     except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
         raise HTTPException(409,"Concurrent update. Refresh and retry the same operation.") from None
     except psycopg.errors.UniqueViolation:
         raise HTTPException(409,"Record already exists or was updated concurrently. Refresh and retry.") from None
-    except (PoolTimeout, psycopg.OperationalError):
+    except (PoolTimeout, psycopg.OperationalError,psycopg.errors.QueryCanceled,psycopg.errors.LockNotAvailable):
         raise HTTPException(503,"Database temporarily unavailable. Please retry.",headers={"Retry-After":"2"}) from None
 
 

@@ -254,3 +254,15 @@ input, textarea, select { scroll-margin-block: 1rem; }
 .sc-feature-page :focus-visible{outline:2px solid var(--acc);outline-offset:3px}
 @media(max-width:42rem){.sc-feature-form{grid-template-columns:minmax(0,1fr)}.sc-feature-grid{grid-template-columns:minmax(0,1fr)}.sc-feature-table,.sc-feature-table tbody{display:grid;gap:.6rem}.sc-feature-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.sc-feature-table tr{display:grid;border:1px solid var(--line);border-radius:.65rem;padding:.4rem .65rem}.sc-feature-table td{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1fr);gap:.5rem;border:0;padding:.35rem 0}.sc-feature-table td::before{content:attr(data-label);color:var(--mute);font-weight:700;font-size:.78rem}.sc-feature-actions .btn{flex:1 1 auto}.sc-feature-heading{align-items:flex-start}}
 @media(prefers-reduced-motion:reduce){.sc-feature-tile{transition:none}}
+
+/* Shared phone authentication, single column on every viewport. */
+.sc-auth-panel,.sc-auth-form{display:grid;gap:.9rem;min-width:0}
+.sc-auth-panel p{margin:0;overflow-wrap:anywhere}
+.sc-auth-form .btn,.sc-auth-links .btn{min-height:var(--tap);max-width:100%;white-space:normal;text-align:center;justify-content:center}
+.sc-auth-form>.btn{width:100%}
+.sc-auth-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.55rem}
+.sc-auth-code-info{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;font-size:.82rem;color:var(--mute)}
+.sc-auth-timer{font-variant-numeric:tabular-nums;font-weight:700}
+.sc-auth-code{font-variant-numeric:tabular-nums;letter-spacing:.1em}
+.sc-auth-message{padding:.65rem .8rem;background:var(--panel2);border:1px solid var(--line);border-radius:var(--control-radius);color:inherit}
+.sc-auth-panel :focus-visible,.sc-auth-links :focus-visible{outline:2px solid var(--acc);outline-offset:2px}

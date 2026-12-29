@@ -12,11 +12,12 @@ from . import providers
 def process_batch(send):
     # Claim jobs with a time-limited lease so crashes can be retried.
     with transaction(True) as db:
-        db.execute("DELETE FROM push_devices WHERE session_digest NOT IN (SELECT digest FROM sessions WHERE expires>?)",(now(),))
-        db.execute("UPDATE push_queue SET status='skipped' WHERE status IN ('pending','sending') AND NOT EXISTS (SELECT 1 FROM push_devices d JOIN notifications n ON n.id=push_queue.notification_id WHERE d.token=push_queue.token AND d.user_id=n.user_id)")
+        db.execute("DELETE FROM push_devices WHERE token IN (SELECT d.token FROM push_devices d WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.digest=d.session_digest AND s.expires>?) LIMIT 500)",(now(),))
+        db.execute("""UPDATE push_queue SET status='skipped' WHERE (notification_id,token) IN (SELECT q.notification_id,q.token FROM push_queue q WHERE q.status IN ('pending','sending') AND NOT EXISTS (SELECT 1 FROM push_devices d JOIN notifications n ON n.id=q.notification_id WHERE d.token=q.token AND d.user_id=n.user_id) LIMIT 500)""")
+        db.execute("UPDATE push_queue SET status='failed' WHERE (notification_id,token) IN (SELECT notification_id,token FROM push_queue WHERE status IN ('pending','sending') AND attempts>=5 AND retry_at<=? LIMIT 500)",(now(),))
         jobs=rows(db,"""SELECT q.notification_id,q.token,q.attempts,n.user_id FROM push_queue q
             JOIN notifications n ON n.id=q.notification_id JOIN push_devices d ON d.token=q.token AND d.user_id=n.user_id
-            WHERE q.status IN ('pending','sending') AND q.retry_at<=? ORDER BY q.notification_id LIMIT 25 FOR UPDATE OF q SKIP LOCKED""",(now(),))
+            WHERE q.status IN ('pending','sending') AND q.retry_at<=? AND q.attempts<5 ORDER BY q.notification_id LIMIT 25 FOR UPDATE OF q SKIP LOCKED""",(now(),))
         for j in jobs:db.execute("UPDATE push_queue SET status='sending',attempts=attempts+1,retry_at=? WHERE notification_id=? AND token=?",(now()+120000,j["notification_id"],j["token"]))
     for j in jobs:
         with transaction() as db:
@@ -27,7 +28,7 @@ def process_batch(send):
         except Exception:
             status="failed" if j["attempts"]>=4 else "pending"
         with transaction(True) as db:
-            db.execute("UPDATE push_queue SET status=?,retry_at=? WHERE notification_id=? AND token=?",(status,now()+60000*(j["attempts"]+1),j["notification_id"],j["token"]))
+            db.execute("UPDATE push_queue SET status=?,retry_at=? WHERE notification_id=? AND token=? AND status='sending' AND attempts=?",(status,now()+60000*(j["attempts"]+1),j["notification_id"],j["token"],j["attempts"]+1))
     return len(jobs)
 
 def main():

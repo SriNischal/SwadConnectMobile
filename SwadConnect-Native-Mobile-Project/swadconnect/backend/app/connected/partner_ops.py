@@ -190,6 +190,8 @@ def create_ticket(restaurant_id:int,body:TicketBody,request:Request):
         audit(db,u["id"],f"Restaurant #{r['id']}: support ticket #{tid}")
         return public_ticket(one(db,"SELECT * FROM tickets WHERE id=?",(tid,)))
 
+from .field_crypto import encrypt_document, decrypt_document
+
 def sanitized_image(raw):
     """Accept only bounded JPEG/PNG; re-encode pixels and discard all metadata."""
     try:
@@ -242,10 +244,11 @@ def upload_document(restaurant_id:int,body:DocumentBody,request:Request):
     with transaction(True) as db:
         u,r=scope(db,request,restaurant_id)
         if identity!=identity_digest(r):fail("Restaurant identity changed. Refresh and upload again.",409)
-        db.execute("""INSERT INTO restaurant_verification_documents(restaurant_id,kind,version,identity_digest,image,status,submitted_at)
-            VALUES(?,?,1,?,?,'pending',?) ON CONFLICT(restaurant_id,kind) DO UPDATE SET version=restaurant_verification_documents.version+1,
-            identity_digest=excluded.identity_digest,image=excluded.image,status='pending',submitted_at=excluded.submitted_at,
-            reviewed_at=NULL,reviewer_id=NULL,review_note=''""",(r["id"],body.kind,identity,image,now()))
+        image_value,encrypted=encrypt_document(image,r["id"],body.kind)
+        db.execute("""INSERT INTO restaurant_verification_documents(restaurant_id,kind,version,identity_digest,image,image_encrypted,status,submitted_at)
+            VALUES(?,?,1,?,?,?,'pending',?) ON CONFLICT(restaurant_id,kind) DO UPDATE SET version=restaurant_verification_documents.version+1,
+            identity_digest=excluded.identity_digest,image=excluded.image,image_encrypted=excluded.image_encrypted,status='pending',submitted_at=excluded.submitted_at,
+            reviewed_at=NULL,reviewer_id=NULL,review_note=''""",(r["id"],body.kind,identity,image_value,encrypted,now()))
         if body.kind=="fssai":db.execute("UPDATE restaurants SET docs_checked=0 WHERE id=?",(r["id"],))
         audit(db,u["id"],f"Restaurant #{r['id']}: submitted {body.kind} document for review")
         return verification_view(db,restaurant(db,r["id"]))
@@ -263,7 +266,7 @@ def admin_document_image(restaurant_id:int,kind:DocKind,request:Request,version:
         d=one(db,"SELECT * FROM restaurant_verification_documents WHERE restaurant_id=? AND kind=? AND version=?",(r["id"],kind,version))
         if not d:fail("Document changed or not found",404)
         audit(db,u["id"],f"Admin viewed restaurant #{r['id']} {kind} document version {version}")
-        return {"imageData":"data:image/jpeg;base64,"+base64.b64encode(bytes(d["image"])).decode("ascii")}
+        return {"imageData":"data:image/jpeg;base64,"+base64.b64encode(decrypt_document(d["image"],d["image_encrypted"],r["id"],kind)).decode("ascii")}
 
 @router.post(A+"/documents/{kind}/review")
 def admin_document_review(restaurant_id:int,kind:DocKind,body:ReviewBody,request:Request):

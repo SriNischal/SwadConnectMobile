@@ -1,20 +1,22 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import BusinessTools from './pages/BusinessTools';
+const BusinessTools = lazy(() => import('./pages/BusinessTools'));
 import Layout from './components/Layout';
 import Overview from './pages/Overview';
-import Orders from './pages/Orders';
-import Reviews from './pages/Reviews';
-import Menu from './pages/Menu';
-import Insights from './pages/Insights';
-import Payouts from './pages/Payouts';
-import Offers from './pages/Offers';
-import Ads from './pages/Ads';
-import Staff from './pages/Staff';
-import Help from './pages/Help';
-import Profile from './pages/Profile';
+const Orders = lazy(() => import('./pages/Orders'));
+const Reviews = lazy(() => import('./pages/Reviews'));
+const Menu = lazy(() => import('./pages/Menu'));
+const Insights = lazy(() => import('./pages/Insights'));
+const Payouts = lazy(() => import('./pages/Payouts'));
+const Offers = lazy(() => import('./pages/Offers'));
+const Ads = lazy(() => import('./pages/Ads'));
+const Staff = lazy(() => import('./pages/Staff'));
+const Help = lazy(() => import('./pages/Help'));
+const Profile = lazy(() => import('./pages/Profile'));
 
 export default function App() {
   return (
+    <Suspense fallback={<main className="card" style={{padding:"1rem"}} role="status">Loading screen…</main>}>
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Overview />} />
@@ -33,5 +35,6 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+    </Suspense>
   );
 }

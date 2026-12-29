@@ -14,7 +14,7 @@ def push_enabled(): return bool(env("GOOGLE_APPLICATION_CREDENTIALS") and env("F
 def basic(user,password):
     return {"Authorization":"Basic "+base64.b64encode((user+":"+password).encode()).decode()}
 
-def http_json(url, method="GET", data=None, headers=None, form=False):
+def http_json(url, method="GET", data=None, headers=None, form=False, verification_check=False):
     h={"Accept":"application/json",**(headers or {})}; raw=None
     if data is not None:
         h["Content-Type"]="application/x-www-form-urlencoded" if form else "application/json"
@@ -22,7 +22,11 @@ def http_json(url, method="GET", data=None, headers=None, form=False):
     try:
         with urlopen(Request(url,data=raw,headers=h,method=method),timeout=12) as response:
             return json.load(response)
-    except (HTTPError,URLError,TimeoutError,ValueError,OSError):
+    except HTTPError as error:
+        if verification_check and error.code in (400,404):
+            raise HTTPException(400,"Invalid or expired verification") from None
+        raise HTTPException(502,"External service unavailable or rejected the request. Check configuration and provider dashboard.") from None
+    except (URLError,TimeoutError,ValueError,OSError):
         # Provider response bodies may contain phone numbers or payment details.
         raise HTTPException(502,"External service unavailable or rejected the request. Check configuration and provider dashboard.")
 
@@ -39,7 +43,7 @@ def verify_api(action,data):
     if not otp_enabled():raise HTTPException(503,"SMS verification is not configured")
     sid=env("TWILIO_VERIFY_SERVICE_SID")
     if not re.fullmatch(r"VA[a-fA-F0-9]{32}",sid):raise HTTPException(503,"Verification service configuration is invalid")
-    return http_json("https://verify.twilio.com/v2/Services/"+sid+"/"+action,"POST",data,basic(env("TWILIO_ACCOUNT_SID"),env("TWILIO_AUTH_TOKEN")),form=True)
+    return http_json("https://verify.twilio.com/v2/Services/"+sid+"/"+action,"POST",data,basic(env("TWILIO_ACCOUNT_SID"),env("TWILIO_AUTH_TOKEN")),form=True,verification_check=action=="VerificationCheck")
 
 def route(origin,dest):
     if not maps_enabled():raise HTTPException(503,"Google Routes API is not configured")

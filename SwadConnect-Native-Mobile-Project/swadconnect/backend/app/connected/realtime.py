@@ -12,10 +12,12 @@ from threading import Event
 import psycopg
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
 from starlette.concurrency import run_in_threadpool
-from .db import database_url,transaction,one,load,now
+from .db import listen_url,transaction,one,load,now
 from .security import token_hash
+from . import mfa
 from . import cache
 from .rate_limit import setting
+from .socket_leases import SocketLease
 
 router=APIRouter()
 log=logging.getLogger("swad.realtime")
@@ -91,7 +93,7 @@ class Hub:
         # The notification generator blocks on the socket, not on an API connection-pool slot.
         while not self.stop.is_set():
             try:
-                with psycopg.connect(database_url(),autocommit=True,connect_timeout=5) as conn:
+                with psycopg.connect(listen_url(),autocommit=True,connect_timeout=5) as conn:
                     schema=conn.execute("SELECT current_schema()").fetchone()[0]
                     conn.execute("LISTEN swad_changes")
                     loop.call_soon_threadsafe(self._ready)
@@ -116,9 +118,9 @@ class Hub:
 
 def session_keys(token):
     with transaction() as db:
-        u=one(db,"""SELECT u.id,u.role FROM sessions s JOIN users u ON u.id=s.user_id
+        u=one(db,"""SELECT u.id,u.role,s.auth_method FROM sessions s JOIN users u ON u.id=s.user_id
                     WHERE s.digest=? AND s.expires>? AND u.blocked=0""",(token_hash(token),now()))
-        if not u:return None
+        if not u or mfa.protected(db,u) and u["auth_method"]!="password_totp":return None
         role=u["role"];uid=u["id"]
         keys={(role,"user",uid)}
         if role=="admin":keys.add((role,"all",None))
@@ -138,7 +140,7 @@ async def events(websocket:WebSocket):
         await websocket.close(code=1013);return
     await websocket.accept()
     q=asyncio.Queue(maxsize=8)
-    keys=set();receiver=None;next_event=None;user_key=None
+    keys=set();receiver=None;next_event=None;user_key=None;lease=None
     try:
         # Auth via first frame, never a query-string token; short timeout for idle unauthenticated clients.
         raw=await asyncio.wait_for(websocket.receive_text(),timeout=5)
@@ -154,7 +156,10 @@ async def events(websocket:WebSocket):
         candidate=next(k for k in keys if k[1]=="user")
         if not hub.admit_user(candidate):
             keys=set();await websocket.close(code=1013);return
-        user_key=candidate;hub.subscribe(keys,q)
+        user_key=candidate;lease=SocketLease(candidate)
+        if not await run_in_threadpool(lease.renew):
+            keys=set();await websocket.close(code=1013);return
+        hub.subscribe(keys,q)
         await websocket.send_json({"type":"ready" if hub.connected else "fallback"})
         loop=asyncio.get_running_loop();deadline=loop.time()+25
         receiver=asyncio.create_task(websocket.receive())
@@ -169,6 +174,8 @@ async def events(websocket:WebSocket):
                 identity=await run_in_threadpool(session_keys,token)
                 if not identity or identity[0]!=role:
                     await websocket.close(code=1008);return
+                if not await run_in_threadpool(lease.renew):
+                    await websocket.close(code=1013);return
                 hub.unsubscribe(keys,q);keys=identity[1];hub.subscribe(keys,q)
                 deadline=loop.time()+25
                 await websocket.send_json({"type":"heartbeat"})
@@ -180,6 +187,7 @@ async def events(websocket:WebSocket):
     finally:
         hub.unsubscribe(keys,q)
         hub.release_user(user_key);hub.open_count-=1
+        if lease:await run_in_threadpool(lease.release)
         for task in (receiver,next_event):
             if task:
                 task.cancel()

@@ -36,7 +36,7 @@ def test_real_raster_normalized_and_invalid_rejected():
         jpeg_content(png("red", (6000, 3400)))
 
 
-def test_partner_photos_reflected_in_customer_catalogue():
+def test_partner_photos_reflected_in_customer_catalogue(monkeypatch):
     with isolated_postgres():
         with TestClient(create_app()) as client:
             def auth(role, name, register=True):
@@ -86,6 +86,12 @@ def test_partner_photos_reflected_in_customer_catalogue():
             assert response.headers["cache-control"] == "public, max-age=300"
             assert response.headers["x-content-type-options"] == "nosniff"
             assert response.content == jpeg_content(dish["img"])
+            cached=client.get(photo,headers={"If-None-Match":response.headers["etag"]})
+            assert cached.status_code==304 and cached.content==b""
+            # A misconfigured primary-as-replica must not be selected as a standby.
+            monkeypatch.setenv("SWAD_PUBLIC_READ_REPLICA_URL",db.database_url())
+            assert client.get(photo).content==response.content
+            monkeypatch.delenv("SWAD_PUBLIC_READ_REPLICA_URL")
 
             restaurant = state("customer",customer)["catalogue"][0]
             restaurant_id = restaurant["id"]

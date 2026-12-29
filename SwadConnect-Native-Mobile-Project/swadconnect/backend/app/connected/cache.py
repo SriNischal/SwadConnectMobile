@@ -8,6 +8,7 @@ import json
 import os
 import time
 import uuid
+import random
 from functools import lru_cache
 from threading import Lock
 import redis
@@ -24,7 +25,7 @@ _lock=Lock()
 @lru_cache(maxsize=4)
 def client(url):
     return redis.Redis.from_url(url,socket_connect_timeout=.25,socket_timeout=.25,
-                                retry=Retry(NoBackoff(),0),health_check_interval=30)
+                                retry=Retry(NoBackoff(),0),health_check_interval=30,max_connections=32)
 
 def configured():
     return bool(os.getenv("SWAD_REDIS_URL","").strip())

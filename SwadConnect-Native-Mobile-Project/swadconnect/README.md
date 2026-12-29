@@ -197,3 +197,10 @@ settlements, verification/privacy queues, reports, audit and job monitoring.
 Apply additive migration 010 automatically at backend startup; preserve your
 existing PostgreSQL configuration and handover key. See
 [Phase 4 Admin implementation and Windows upgrade guide](docs/phase4-admin-operations.md).
+
+### Sign-in OTP and forgot password
+
+All four connected apps use verified-mobile SMS sign-in and recovery. See [OTP and password recovery setup](docs/phase5-authentication.md) for provider configuration, enrollment, API usage, and rebuilding connected mobile apps.
+
+## Phase 6 security and capacity readiness
+See [Phase 6 implementation and deployment guide](docs/phase6-security-scalability.md) for mandatory staging security settings, MFA enrollment and recovery, new database migrations, replica and pool configuration, safe load profiles, tests and remaining production gates.

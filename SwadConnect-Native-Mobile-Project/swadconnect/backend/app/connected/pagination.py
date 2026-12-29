@@ -64,9 +64,9 @@ def catalogue_page(request:Request,city:City=None,q:Search=None,limit:Limit=25,c
             radius=min(radius_km or 100,settings(db)["radius"])*1000
             if postgis_enabled():
                 # Index-assisted radius filter; use sphere for consistency with application straight-line distance.
-                point="ST_SetSRID(ST_MakePoint(?,?),4326)::geography"
-                dist=f"ST_Distance(swad_rest_point(r.profile),{point},false)"
-                clauses.append(f"ST_DWithin(swad_rest_point(r.profile),{point},?,false)")
+                point="swad_geo_point(?,?)"
+                dist=f"swad_geo_distance(swad_rest_point(r.profile),{point})"
+                clauses.append(f"swad_geo_within(swad_rest_point(r.profile),{point},?)")
                 args.extend([lng,lat,radius]); distargs=[lng,lat]
             else:
                 # Exact SQL fallback scans eligible city candidates; no PostGIS dependency.

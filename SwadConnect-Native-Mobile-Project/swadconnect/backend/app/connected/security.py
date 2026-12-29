@@ -3,8 +3,9 @@ import hashlib
 import hmac
 import secrets
 import time
+from . import mfa
 from fastapi import HTTPException, Request
-from .db import now, one, insert, transaction
+from .db import now, one, insert, transaction, notify
 
 SESSION_MS = 12 * 60 * 60 * 1000
 
@@ -28,9 +29,29 @@ def token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def session(db, user):
+def event(db,uid,kind):
+    # Fixed event names, no credential/token/IP/OTP or arbitrary provider text.
+    db.execute("INSERT INTO security_events(user_id,event,at) VALUES(?,?,?)",(uid,kind,now()))
+
+def device_label(request):
+    ua=(request.headers.get("User-Agent","")[:512].lower() if request else "")
+    return next((label for pattern,label in (("android","Android"),("iphone","iPhone"),("ipad","iPad"),("windows","Windows"),("macintosh","Mac"),("linux","Linux")) if pattern in ua),"Other device")
+
+def session(db, user, request=None, method="password"):
     token = secrets.token_urlsafe(40)
-    db.execute("INSERT INTO sessions VALUES(?,?,?)", (token_hash(token),user["id"],now()+SESSION_MS))
+    t=now()
+    label=device_label(request)
+    if request:
+        existing=one(db,"SELECT 1 FROM sessions WHERE user_id=? AND expires>? LIMIT 1",(user["id"],t))
+        familiar=one(db,"SELECT 1 FROM sessions WHERE user_id=? AND device=? AND expires>? LIMIT 1",(user["id"],label,t))
+        failures=one(db,"SELECT count(*) n FROM security_events WHERE user_id=? AND at>? AND event IN ('sign_in_failed','mfa_failed')",(user["id"],t-900000))["n"]
+        if (existing and not familiar and label!="Other device") or failures>=3:
+            event(db,user["id"],"unusual_sign_in")
+            # In-app only; do not reveal device/address details in push payloads.
+            notify(db,user["id"],"Review recent sign-in","A different device category or repeated failed attempts preceded this sign-in. Review Account security if this was not you.",push=False)
+    db.execute("INSERT INTO sessions(digest,user_id,expires,created_at,device,auth_method) VALUES(?,?,?,?,?,?)",
+        (token_hash(token),user["id"],t+SESSION_MS,t,label,method))
+    event(db,user["id"],"sign_in_"+method)
     return {"access_token":token,"token_type":"bearer","user":{"id":user["id"],"name":user["name"],"role":user["role"],"email":user["email"]}}
 
 
@@ -38,10 +59,12 @@ def actor(db, request: Request, role=None):
     header = request.headers.get("Authorization", "")
     if not header.startswith("Bearer "):
         raise HTTPException(401, "Sign in to continue")
-    user = one(db, """SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
+    user = one(db, """SELECT u.*,s.auth_method AS session_method FROM sessions s JOIN users u ON u.id=s.user_id
                     WHERE s.digest=? AND s.expires>?""", (token_hash(header[7:]), now()))
     if not user or user["blocked"]:
         raise HTTPException(401, "Session expired or account disabled")
+    if mfa.protected(db,user) and user["session_method"]!="password_totp":
+        raise HTTPException(401,"Admin authenticator sign-in required")
     if role and user["role"] != role:
         raise HTTPException(403, "This account cannot access that application")
     if not getattr(request.state,"rate_checked",False):

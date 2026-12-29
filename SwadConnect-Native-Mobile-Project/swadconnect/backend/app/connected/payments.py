@@ -1,7 +1,8 @@
 """Razorpay Standard Checkout, captured-payment verification, reconciliation and full refunds.
 No order is created from browser claims. Gateway verification is mandatory.
 """
-import json, re, uuid
+import hashlib, json, re, uuid
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, HTTPException, Request, Depends, Header
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field
@@ -140,25 +141,49 @@ def admin_payments(request:Request):
 
 @router.post("/payments/webhook")
 async def payment_webhook(request:Request):
-    # Request size bound before parsing. Signature verification uses the unmodified raw body.
     raw=await request.body()
+    # Middleware bounds streamed body before buffering; retain defense in depth.
     if len(raw)>262144:fail("Webhook too large",413)
-    if not providers.sign_valid(raw,request.headers.get("x-razorpay-signature"),providers.env("RAZORPAY_WEBHOOK_SECRET")):fail("Invalid webhook signature",401)
-    try:event=json.loads(raw);entity=event.get("payload",{}).get("payment",{}).get("entity",{})
+    return await run_in_threadpool(handle_webhook,raw,request.headers.get("x-razorpay-signature"))
+
+def handle_webhook(raw,signature):
+    if not providers.sign_valid(raw,signature,providers.env("RAZORPAY_WEBHOOK_SECRET")):fail("Invalid webhook signature",401)
+    try:
+        event=json.loads(raw)
+        if not isinstance(event,dict):raise ValueError()
+        payload=event.get("payload",{})
+        if not isinstance(payload,dict):raise ValueError()
     except (ValueError,AttributeError):fail("Invalid webhook",400)
-    if event.get("event")=="payment.captured":
+    # Derive replay key from the signed bytes, not from an attacker-controlled header.
+    event_id=hashlib.sha256(raw).hexdigest()
+    kind=event.get("event")
+    if kind=="payment.captured":
+        entity=payload.get("payment",{})
+        if not isinstance(entity,dict) or not isinstance(entity.get("entity"),dict):fail("Invalid webhook",400)
+        entity=entity["entity"]
         gid=provider_id(entity.get("order_id"),"order");payid=provider_id(entity.get("id"),"pay")
-        with transaction() as db:p=one(db,"SELECT * FROM payment_intents WHERE gateway_order_id=?",(gid,))
-        if p:finalize_capture(p["id"],providers.razorpay("/payments/"+payid))
-    elif event.get("event") in ("refund.processed","refund.failed"):
-        ref=event.get("payload",{}).get("refund",{}).get("entity",{})
-        if isinstance(ref,dict) and isinstance(ref.get("id"),str):
+        with transaction() as db:
+            if one(db,"SELECT 1 FROM payment_events WHERE event_id=?",(event_id,)):return {"received":True}
+            p=one(db,"SELECT * FROM payment_intents WHERE gateway_order_id=?",(gid,))
+        if p:
+            finalize_capture(p["id"],providers.razorpay("/payments/"+payid))
             with transaction(True) as db:
+                db.execute("INSERT INTO payment_events(event_id,received_at) VALUES(?,?) ON CONFLICT DO NOTHING",(event_id,now()))
+    elif kind in ("refund.processed","refund.failed"):
+        ref=payload.get("refund",{})
+        if not isinstance(ref,dict) or not isinstance(ref.get("entity"),dict):fail("Invalid webhook",400)
+        ref=ref["entity"]
+        if isinstance(ref.get("id"),str):
+            with transaction(True) as db:
+                if one(db,"SELECT 1 FROM payment_events WHERE event_id=?",(event_id,)):return {"received":True}
                 p=one(db,"SELECT * FROM payment_intents WHERE refund_id=?",(ref["id"],))
                 if p and ref.get("payment_id")==p["gateway_payment_id"] and ref.get("amount")==p["amount"]:
-                    processed=event["event"]=="refund.processed"
-                    db.execute("UPDATE payment_intents SET status=?,refund_status=?,updated_at=? WHERE id=?",("refunded" if processed else "refund_review","processed" if processed else "failed",now(),p["id"]))
-                    notify(db,p["customer_id"],"Refund update","Your refund was processed by the payment provider." if processed else "Your refund requires review.")
+                    processed=kind=="refund.processed"
+                    if p["status"]!="refunded":
+                        db.execute("UPDATE payment_intents SET status=?,refund_status=?,updated_at=? WHERE id=?",
+                            ("refunded" if processed else "refund_review","processed" if processed else "failed",now(),p["id"]))
+                        notify(db,p["customer_id"],"Refund update","Your refund was processed by the payment provider." if processed else "Your refund requires review.")
+                    db.execute("INSERT INTO payment_events(event_id,received_at) VALUES(?,?) ON CONFLICT DO NOTHING",(event_id,now()))
     return {"received":True}
 
 class Refund(BaseModel):

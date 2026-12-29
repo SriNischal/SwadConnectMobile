@@ -1,0 +1,22 @@
+[
+  {
+    "role": "customer",
+    "status": "PASS",
+    "assertions": "security modal, session/activity, widths 320/390/768/1440, profile export"
+  },
+  {
+    "role": "partner",
+    "status": "PASS",
+    "assertions": "security modal, session/activity, widths 320/390/768/1440"
+  },
+  {
+    "role": "rider",
+    "status": "PASS",
+    "assertions": "security modal, session/activity, widths 320/390/768/1440"
+  },
+  {
+    "role": "admin",
+    "status": "PASS",
+    "assertions": "security modal, session/activity, widths 320/390/768/1440, MFA enrollment and sign-in"
+  }
+]

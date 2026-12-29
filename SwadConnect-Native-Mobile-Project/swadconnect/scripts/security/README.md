@@ -1,0 +1,8 @@
+# Phase 6 security verification checklist
+Use only a disposable, authorized test environment with synthetic accounts and a backup.
+- Run backend pytest with SWAD_TEST_DATABASE_URL and optional SWAD_TEST_REDIS_URL / SWAD_TEST_POSTGIS=1. Inspect all four role scopes, object ownership, blocked accounts, sessions, MFA and OTP recovery.
+- Run `npm audit --omit=dev` and `python -m pip_audit -r backend/requirements.txt` using an updated, authorized vulnerability database. Install pip-audit in a separate tooling venv. Triage transitive findings; no automatic force upgrades.
+- OWASP ZAP baseline: in a sandbox with Docker on Linux, use `docker run --rm --network host -t ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://127.0.0.1:8000`. On Windows use a reachable staging URL or approved Docker host routing. Scan only systems you own/are authorized to test. Baseline is passive and unauthenticated; it is not a penetration test.
+- Configure separate authenticated test contexts for customer, restaurant partner, rider and admin, including expired/revoked sessions and test admin TOTP. Do not put real tokens, OTP secrets or personal information in scan reports. Test object-level authorization across test users and restaurants.
+- Manually verify upload type/size, abusive concurrency, TLS/proxy configuration, webhook replay, payment/refund consistency, account recovery, key rotation/recovery, CORS and browser CSP at the hosting layer.
+- Engage an independent security reviewer for pre-launch penetration testing. Remediate or formally accept findings, re-test, and retain signed evidence. No provider production traffic or real payments in this test.

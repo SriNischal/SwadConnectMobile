@@ -1,6 +1,11 @@
 /** Role-scoped transport. API is authoritative; no mutation is silently replayed. */
 export type ConnectedRole = 'admin'|'partner'|'rider'|'customer';
 export type ServerState = Record<string, unknown>;
+export class ConnectedRequestError extends Error {
+  constructor(message:string,readonly status:number,readonly retryAfter:number|null){
+    super(message);this.name='ConnectedRequestError';
+  }
+}
 type Result = {state:ServerState|null;result:unknown;restaurantId?:number|null};
 export class ConnectedClient {
   private tokenKey:string;
@@ -68,16 +73,20 @@ export class ConnectedClient {
     };
     ws.onerror=()=>ws.close();
   }
-  constructor(readonly role:ConnectedRole,readonly enabled:boolean,private base='/api/v1') {
+  constructor(readonly role:ConnectedRole,readonly enabled:boolean,private base='/api/v1',private publicMediaBase?:string) {
     this.tokenKey='swad_connected_'+role;
     this.base=base.replace(/\/$/,'');
+    if(publicMediaBase){
+      try{const url=new URL(publicMediaBase);this.publicMediaBase=url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash?url.href.replace(/\/$/,''):undefined;}
+      catch{this.publicMediaBase=undefined;}
+    }
   }
   get busy(){return this.pending>0;}
   get apiBase(){return this.base;}
   /** Backend-owned photo paths follow the configured API origin, including a separate host. */
   mediaSource(src?:string):string|undefined {
     return src?.startsWith('/api/v1/catalogue-images/') || src?.startsWith('/api/v1/food/')
-      ? this.base+src.slice('/api/v1'.length) : src;
+      ? (this.publicMediaBase||this.base)+src.slice('/api/v1'.length) : src;
   }
   get signedIn(){return !!sessionStorage.getItem(this.tokenKey);}
   get selectedRestaurant(){return this.selection;}
@@ -94,7 +103,8 @@ export class ConnectedClient {
     if(!r.ok){
       if(r.status===401&&token&&token===sessionStorage.getItem(this.tokenKey)&&!path.startsWith('/auth/login')&&!path.startsWith('/auth/register'))this.clear();
       const detail=data?.detail;
-      throw new Error(typeof detail==='string'?detail:Array.isArray(detail)?detail.map((d:{msg:string})=>d.msg).join('; '):'Server request failed ('+r.status+')');
+      const retry=r.headers.get('Retry-After');
+      throw new ConnectedRequestError(typeof detail==='string'?detail:Array.isArray(detail)?detail.map((d:{msg:string})=>d.msg).join('; '):'Server request failed ('+r.status+')',r.status,retry&&/^\d+$/.test(retry)?Number(retry):null);
     }
     return data as T;
   }
@@ -103,7 +113,7 @@ export class ConnectedClient {
     this.applying(s,this.initial);
     this.initial=false;
   }
-  async authenticate(form:{email:string;password:string;name?:string;restaurant_name?:string},register:boolean){
+  async authenticate(form:{email:string;password:string;name?:string;restaurant_name?:string;totp_code?:string},register:boolean){
     const data=await this.request<{access_token:string}>('/auth/'+(register?'register':'login'),{...form,role:this.role});
     await this.acceptSession(data.access_token);
   }

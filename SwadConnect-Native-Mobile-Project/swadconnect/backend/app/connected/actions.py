@@ -252,7 +252,8 @@ def admin_action(db,u,action,a):
     elif action=="toggleBlockCustomer":
         c=one(db,"SELECT * FROM users WHERE id=? AND role='customer'",(identifier(a[0]),))
         if not c:fail("Customer not found",404)
-        db.execute("UPDATE users SET blocked=1-blocked WHERE id=?",(c["id"],))
+        if c["deactivated_at"]:fail("Deactivated customer cannot be re-enabled",409)
+        db.execute("UPDATE users SET blocked=1-blocked WHERE id=? AND deactivated_at IS NULL",(c["id"],))
         if not c["blocked"]:db.execute("DELETE FROM sessions WHERE user_id=?",(c["id"],))
     elif action=="cancelOrder":
         o=order_by_id(db,a[0],u,"admin")
