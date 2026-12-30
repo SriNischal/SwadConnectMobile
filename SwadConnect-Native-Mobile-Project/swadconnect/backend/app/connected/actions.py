@@ -310,11 +310,17 @@ def admin_action(db,u,action,a):
             zone=text(a[0],100,True);s["zones"][zone]=not s["zones"].get(zone,True)
         db.execute("UPDATE platform_settings SET data=? WHERE id=1",(dump(s),))
     elif action=="markPaid":
+        import os
+        if os.getenv("SWAD_ENVIRONMENT") in ("staging","production"):fail("Use the reviewed payout batch workflow",409)
         key=text(a[0],60,True); ref=text(a[1],100,True)
         if not re.fullmatch(r"[rd]:[0-9]{1,19}",key) or int(key[2:])>2**63-1:fail("Invalid settlement reference")
+        key=key[:2]+str(int(key[2:]))
         o=one(db,"SELECT id,rider_id FROM orders WHERE id=? AND status='delivered'",(int(key[2:]),))
         if not o or (key.startswith("d:") and not o["rider_id"]):fail("Delivered order settlement not found",404)
-        if one(db,"SELECT 1 FROM settlements WHERE key=?",(key,)):fail("Settlement already recorded",409)
+        if one(db,"SELECT 1 FROM settlements WHERE key=?",(key,)) or one(db,"SELECT 1 FROM finance_source_reservations WHERE source_key=?",(key,)):fail("Settlement already recorded or reserved in a payout batch",409)
+        if one(db,"SELECT 1 FROM finance_batches WHERE transfer_reference=?",(ref.strip().upper(),)):fail("Transfer reference already assigned to a payout batch",409)
+        if key.startswith("r:") and one(db,"SELECT 1 FROM customer_order_cases c LEFT JOIN customer_partial_refunds f ON f.case_id=c.id WHERE c.order_id=? AND (c.status='pending' OR f.status NOT IN ('withdrawn'))",(o["id"],)):fail("Use the payout batch workflow for orders with refund liability",409)
+        db.execute("INSERT INTO finance_source_reservations(source_key,batch_id) VALUES(?,NULL)",(key,))
         db.execute("INSERT INTO settlements(key,paid_at,actor_id,reference) VALUES(?,?,?,?)",(key,now(),uid,ref))
         audit(db,uid,"Offline settlement recorded: "+key)
     elif action in ("addAdmin","removeAdmin"):

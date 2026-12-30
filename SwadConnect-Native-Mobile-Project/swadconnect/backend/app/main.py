@@ -32,6 +32,7 @@ from app.connected.phase3 import router as phase3
 from app.connected.customer_ops import router as customer_ops
 from app.connected.advanced_accounts import router as advanced_accounts
 from app.connected.order_resolution import router as order_resolution
+from app.connected.finance import router as finance
 from app.connected.partner_ops import router as partner_ops
 from app.connected.rider_ops import router as rider_ops
 from app.connected.kyc import router as kyc
@@ -170,6 +171,7 @@ def create_app():
     app.include_router(customer_ops,prefix="/api/v1")
     app.include_router(advanced_accounts,prefix="/api/v1")
     app.include_router(order_resolution,prefix="/api/v1")
+    app.include_router(finance,prefix="/api/v1")
     app.include_router(partner_ops,prefix="/api/v1")
     app.include_router(rider_ops,prefix="/api/v1")
     app.include_router(kyc,prefix="/api/v1")

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import {PartnerSettlements} from './PartnerOperations';
 import { CONNECTED,connected } from '../services/connected';
-import { Empty, ResponsiveTable } from '@swad/ui';
+import { Empty, ResponsiveTable, FinanceStatements } from '@swad/ui';
 import { GST_ON_COMMISSION, inr, longDate, nextWeeklyPayout, restaurantSettlement, sum } from '@swad/shared';
 import { usePartner } from '../store/usePartnerStore';
 import { PartnerHeading, PartnerMetric, PartnerSection } from '../components/PartnerUI';
@@ -10,7 +10,7 @@ export default function Payouts(){
   const s=usePartner();
   const rows=s.orders.filter(o=>o.st==='delivered').reverse().map(o=>({o,...(o.settlement??restaurantSettlement(o.sub,s.commission))}));
   const sales=sum(rows,x=>x.o.settlement?.gross??x.o.sub);
-  if(CONNECTED)return <><PartnerHeading title="Payouts" description="Settlement records for your selected restaurant."/><div className="sc-feature-actions"><Link className="btn alt" to="/tools/banking">Banking onboarding</Link></div><PartnerSettlements key={connected.selectedRestaurant}/></>;
+  if(CONNECTED)return <><PartnerHeading title="Payouts" description="Settlement records for your selected restaurant."/><div className="sc-feature-actions"><Link className="btn alt" to="/tools/banking">Banking onboarding</Link></div>{connected.selectedRestaurant&&<FinanceStatements key={connected.selectedRestaurant} client={connected} path={'/partner/finance/'+connected.selectedRestaurant}/>}<PartnerSettlements key={connected.selectedRestaurant}/></>;
   return <>
     <PartnerHeading title="Payouts" description="Review delivered orders, deductions and expected settlement."/>
     <div className="sc-feature-actions" style={{marginBottom:"var(--space)"}}><Link className="btn alt sm" to="/tools/banking">Banking setup</Link><Link className="btn alt sm" to="/tools/reports">Sales reports</Link></div>

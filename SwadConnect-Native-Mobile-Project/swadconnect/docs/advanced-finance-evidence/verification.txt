@@ -1,0 +1,39 @@
+Frontend typecheck and production builds: all four workspaces passed.
+Full PostgreSQL / PostGIS / Redis regression before final duplicate-receipt guard: 163 passed, 1 deprecation warning.
+........................................................................ [ 88%]
+...................                                                      [100%]
+=============================== warnings summary ===============================
+../../../phase5-qa/pydeps/fastapi/testclient.py:1
+  /workspace/scratch/d12e245c4a09/work/phase5-qa/pydeps/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+163 passed, 1 warning in 261.17s (0:04:21)
+
+Browser smoke (real local connected API, synthetic accounts):
+admin 390 no document overflow
+admin 320 no document overflow
+admin 768 no document overflow
+admin 1440 no document overflow
+partner 390 no document overflow
+partner 320 no document overflow
+partner 768 no document overflow
+partner 1440 no document overflow
+rider 390 no document overflow
+rider 320 no document overflow
+rider 768 no document overflow
+rider 1440 no document overflow
+Browser smoke passed for 3 finance surfaces at 4 widths; no page errors
+
+Additional finance regression tests: 4 passed, 1 deprecation warning, 14.61s (before final receipt/legacy-key guard).
+
+Final focused regression on final source (19 tests including all 4 new finance tests and legacy cash/settlement flows):
+Redis True
+...................                                                      [100%]
+=============================== warnings summary ===============================
+../../../phase5-qa/pydeps/fastapi/testclient.py:1
+  /workspace/scratch/d12e245c4a09/work/phase5-qa/pydeps/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+19 passed, 1 warning in 50.50s

@@ -1,7 +1,7 @@
 import {RiderEarnings,RiderCashLedger} from './RiderOperations';
 import { Link } from 'react-router-dom';
 import { CONNECTED, connected } from '../services/connected';
-import { Empty, ResponsiveTable, useToast,useServerPage,ServerPageControls } from '@swad/ui';
+import { FinanceStatements, FinanceIncentives, Empty, ResponsiveTable, useToast,useServerPage,ServerPageControls } from '@swad/ui';
 import { DEFAULT_RATE_CARD as RC, inr, longDate, nextWeeklyPayout } from '@swad/shared';
 import { riderStats, useRider } from '../store/useRiderStore';
 import { RiderHeading, RiderMetric, RiderSection } from '../components/RiderUI';
@@ -14,7 +14,7 @@ export default function Earnings() {
   const remote=useServerPage<typeof s.orders[number]>(connected,'/rider/deliveries/page',{history:'done'});
   const done=CONNECTED?remote.items:s.orders.filter(o=>o.st==='done').slice().reverse();
 
-  if(CONNECTED)return <><RiderHeading title="Earnings" description="Delivery pay, recorded settlements and COD activity."/><div className="sc-feature-actions"><Link className="btn alt" to="/tools/payout">Bank onboarding</Link><Link className="btn alt" to="/tools/cash">Submit cash receipt</Link><Link className="btn alt" to="/tools/shifts">Availability history</Link></div><RiderEarnings/><RiderCashLedger/></>;
+  if(CONNECTED)return <><RiderHeading title="Earnings" description="Delivery pay, recorded settlements and COD activity."/><div className="sc-feature-actions"><Link className="btn alt" to="/tools/payout">Bank onboarding</Link><Link className="btn alt" to="/tools/cash">Submit cash receipt</Link><Link className="btn alt" to="/tools/shifts">Availability history</Link></div><FinanceStatements client={connected} path="/rider/finance"/><FinanceIncentives client={connected} path="/rider/finance/incentives"/><RiderEarnings/><RiderCashLedger/></>;
   return <>
     <RiderHeading title="Earnings" description="Review delivery pay, payout schedule and cash collected."/>
     <div className="sc-feature-actions" style={{marginBottom:"var(--space)"}}><Link className="btn alt sm" to="/tools/payout">Bank verification</Link><Link className="btn alt sm" to="/tools/cash">Cash deposits</Link></div>

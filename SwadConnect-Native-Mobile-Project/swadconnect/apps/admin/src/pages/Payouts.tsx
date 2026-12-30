@@ -1,3 +1,4 @@
+import FinanceWorkbench from './FinanceWorkbench';
 import {SettlementPanel} from './AdminOperations';
 import { Link } from 'react-router-dom';
 import { CONNECTED } from '../services/connected';
@@ -18,7 +19,7 @@ interface PayoutRow {
   count: number;
 }
 
-export default function Payouts() {return CONNECTED?<><PageHeader title="Payouts" description="Review delivered-order settlements and record verified external transfers."/><SettlementPanel/></>:<DemoPayouts/>;}
+export default function Payouts() {return CONNECTED?<><PageHeader title="Payouts" description="Review delivered-order settlements and record verified external transfers."/><FinanceWorkbench/><details style={{marginTop:'1rem'}}><summary>Historical per-order settlement records</summary><SettlementPanel/></details></>:<DemoPayouts/>;}
 function DemoPayouts() {
   const s = useAdmin();
   const toast = useToast();

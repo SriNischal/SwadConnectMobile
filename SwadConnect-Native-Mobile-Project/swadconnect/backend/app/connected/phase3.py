@@ -385,6 +385,7 @@ def cash_review(deposit_id:int,body:CashReview,request:Request):
         record=None
         if body.decision=="confirmed":
             if not body.verified:fail("Confirm physical receipt or independently verified collection first")
+            if one(db,"SELECT 1 FROM cash_deposits WHERE id<>? AND status='confirmed' AND upper(trim(reference))=upper(trim(?))",(deposit_id,x["reference"])):fail("Confirmed receipt reference already recorded. Investigate before collecting again.",409)
             if not db.execute("UPDATE rider_profiles SET cash=cash-? WHERE user_id=? AND cash>=?",(x["amount_paise"],x["rider_id"],x["amount_paise"])).rowcount:
                 fail("Current COD balance is lower than this receipt. Reject and investigate.",409)
             record=insert(db,"INSERT INTO cash_records(rider_id,amount,at,actor_id,kind) VALUES(?,?,?,?,?)",

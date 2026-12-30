@@ -1,3 +1,4 @@
+import FinanceWorkbench from './FinanceWorkbench';
 import {CustomerOrderResolution} from './OrderResolution';
 import {DispatchQueue,OrderCases,PaymentMonitor,SettlementPanel,ReviewsPanel,AuditPanel,ReportsPanel,PrivacyPanel,SystemPanel} from './AdminOperations';
 import { CashReconciliation, IntegrationStatusPanel, CouponManager, PaymentLedger, WorkflowReview, FeatureCenter, choice, textField, numberField, dateField, timeField, checkField, noteField, localToday, type FeatureModule } from '@swad/ui';
@@ -41,7 +42,7 @@ export default function PlatformTools(){
     replace('dispatch',{description:'Configure city-level automatic dispatch, monitor offers and manually assign unassigned orders.',extra:<DispatchQueue/>});
     replace('payments',{description:'Browse actual server payment intents; review eligible full refunds.',extra:<PaymentMonitor/>});
     replace('refunds',{description:'Review captured payment exceptions and submit eligible full refunds.',extra:<PaymentMonitor reviewOnly/>});
-    replace('settlements',{title:'Settlement records',description:'Filter delivered-order amounts and record verified external transfers.',extra:<SettlementPanel/>});
+    replace('settlements',{title:'Settlement and payout batches',description:'Review and reconcile restaurant and rider payout batches.',extra:<><FinanceWorkbench/><details><summary>Historical per-order records</summary><SettlementPanel/></details></>});
     replace('verification',{description:'Review restaurant documents, rider verification and pre-pickup release requests.',extra:<ReviewsPanel/>});
     replace('risk',{title:'Order exception review',description:'Investigate stuck orders with audited case decisions. No automated fraud scoring.',extra:<OrderCases/>});
     replace('audit',{description:'Search server audit history within a date window and export the current page.',extra:<AuditPanel/>});

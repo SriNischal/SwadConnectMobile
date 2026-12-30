@@ -249,3 +249,7 @@ See [mobile reliability setup and device acceptance checklist](docs/mobile-relia
 ## Advanced customer account and order/refund resolution
 
 Phone-only OTP registration, bounded anonymous catalogue browsing, rotating customer sessions, communication preferences and privacy readiness are now connected. Customers can request reviewed cancellation before pickup and submit delivered-item claims; admins separately review and explicitly submit eligible provider partial refunds. Read the [upgrade guide and operational limitations](docs/advanced-account-order-resolution.md) before changing your database or testing payments. The cumulative source includes all four Capacitor projects; build new APKs to preview these updates.
+
+### Advanced finance settlement workflow
+
+The cumulative finance release adds reviewed restaurant/rider payout batches, refund liability, COD allocation, incentive credits and downloadable payout statements. See [Advanced finance](docs/advanced-finance.md) for migration 020, API paths, operating steps and limitations. It records independently verified external transfers only; it does not send bank payments.
