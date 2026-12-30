@@ -29,6 +29,7 @@ class CartInput(BaseModel):
     request_key:str=Field(min_length=8,max_length=100)
 
 class ScheduleInput(CartInput):
+    reward_points:int=Field(0,ge=0,le=10000)
     requested_at:int=Field(gt=0,le=2**63-1)
 
 def schedule_record(x,partner=False):
@@ -44,7 +45,8 @@ def schedule_record(x,partner=False):
 @router.post("/customer/scheduled-orders",status_code=201)
 def create_schedule(body:ScheduleInput,request:Request):
     throttle(request,"schedule-create",20)
-    data=body.model_dump(exclude={"requested_at","request_key"})
+    if body.reward_points:fail("Reward redemption is available on immediate orders only",409)
+    data=body.model_dump(exclude={"requested_at","request_key","reward_points"})
     with transaction(True) as db:
         u=actor(db,request,"customer")
         previous=one(db,"SELECT * FROM scheduled_orders WHERE customer_id=? AND request_key=?",(u["id"],body.request_key))
@@ -255,26 +257,21 @@ def group_cancel(group_id:int,request:Request):
         db.execute("UPDATE group_orders SET status='cancelled',revision=revision+1 WHERE id=?",(group_id,))
         return group_data(db,one(db,"SELECT * FROM group_orders WHERE id=?",(group_id,)),u["id"])
 
-# Delivery points are non-cash tracking only. No wallet credit or cash redemption.
+# Non-cash delivery points are recorded through the shared reward program.
 def record_delivery_rewards(db,o):
-    uid=o["customer_id"];t=now()
-    db.execute("INSERT INTO reward_ledger(user_id,order_id,kind,points,created_at) VALUES(?,?,'delivery',10,?) ON CONFLICT DO NOTHING",(uid,o["id"],t))
-    ref=one(db,"SELECT * FROM reward_referrals WHERE invitee_id=? AND qualified_order IS NULL FOR UPDATE",(uid,))
-    if ref:
-        db.execute("UPDATE reward_referrals SET qualified_order=? WHERE invitee_id=?",(o["id"],uid))
-        for who,kind in ((ref["inviter_id"],"referral_inviter"),(uid,"referral_invitee")):
-            db.execute("INSERT INTO reward_ledger(user_id,order_id,kind,points,created_at) VALUES(?,?,?,25,?) ON CONFLICT DO NOTHING",(who,o["id"],kind,t))
+    from .growth import record_delivery
+    record_delivery(db,o)
 
 @router.get("/customer/rewards")
 def rewards(request:Request):
     with transaction() as db:
         u=actor(db,request,"customer");uid=u["id"]
         code=one(db,"SELECT code FROM reward_codes WHERE user_id=?",(uid,))
-        return dict(points=one(db,"SELECT coalesce(sum(points),0) n FROM reward_ledger WHERE user_id=?",(uid,))["n"],
-              inviteCode=code["code"] if code else None,
+        from .growth import reward_summary
+        return dict(**reward_summary(db,uid),inviteCode=code["code"] if code else None,
               referralApplied=bool(one(db,"SELECT 1 FROM reward_referrals WHERE invitee_id=?",(uid,))),
-              qualifiedReferrals=one(db,"SELECT count(*) n FROM reward_referrals WHERE inviter_id=? AND qualified_order IS NOT NULL",(uid,))["n"],
-              recent=rows(db,"SELECT id,kind,points,created_at FROM reward_ledger WHERE user_id=? ORDER BY id DESC LIMIT 25",(uid,)))
+              qualifiedReferrals=one(db,"SELECT count(*) n FROM reward_referrals WHERE inviter_id=? AND qualified_order IS NOT NULL",(uid,))["n"])
+
 
 @router.post("/customer/rewards/invite")
 def reward_invite(request:Request):
@@ -294,6 +291,8 @@ def apply_referral(body:ReferralInput,request:Request):
         if not inviter or inviter["user_id"]==uid:fail("Invalid referral code")
         if one(db,"SELECT 1 FROM orders WHERE customer_id=?",(uid,)):fail("Apply a referral before your first order",409)
         if one(db,"SELECT 1 FROM reward_referrals WHERE invitee_id=?",(uid,)):fail("A referral is already linked",409)
+        from .growth import check_referral
+        check_referral(db,uid,inviter["user_id"])
         db.execute("INSERT INTO reward_referrals(invitee_id,inviter_id,created_at) VALUES(?,?,?)",(uid,inviter["user_id"],now()))
         return dict(ok=True)
 

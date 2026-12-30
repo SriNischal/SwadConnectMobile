@@ -194,7 +194,10 @@ def update_partial(p,r,ref):
         if changed:
             case_event(db,r["case_id"],"refund_"+state)
             c=case(db,r["case_id"])
-            if state=="processed":db.execute("UPDATE tickets SET status='resolved',reply=? WHERE id=?",("Provider confirmed partial refund.",c["ticket_id"]))
+            if state=="processed":
+                db.execute("UPDATE tickets SET status='resolved',reply=? WHERE id=?",("Provider confirmed partial refund.",c["ticket_id"]))
+                from .growth import reverse_rewards
+                reverse_rewards(db,c["order_id"],"Confirmed partial refund",restore=False)
             notify(db,c["customer_id"],"Partial refund update",f"Refund for case #{c['id']}: {state}. Check order support.")
         return partial_result(db,r["id"])
 

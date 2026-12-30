@@ -27,7 +27,7 @@ def performance(request:Request,restaurant_id:int|None=None,period:Literal["week
             count(*) FILTER(WHERE status NOT IN ('delivered','cancelled','rejected')) active,
             coalesce(sum(discount) FILTER(WHERE status='delivered'),0) discount,
             coalesce(sum((p#>>'{bill,items}')::numeric-discount) FILTER(WHERE status='delivered'),0) sales
-          FROM attributed WHERE discount>0
+          FROM attributed WHERE discount>0 AND p->>'campaignCode' IS NULL
           GROUP BY offer_id,title ORDER BY delivered DESC,offer_id NULLS LAST LIMIT 101""",(r["id"],start,t))
         # Page is aggregate by applied offer, including a legacy unattributed bucket.
         return dict(restaurantId=r["id"],fromAt=start,toAt=t,period=period,truncated=len(data)>100,

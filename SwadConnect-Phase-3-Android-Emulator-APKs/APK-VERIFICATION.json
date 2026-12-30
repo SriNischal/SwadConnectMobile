@@ -4,11 +4,11 @@
     "status": "PASS",
     "role": "customer",
     "mode": "emulator",
-    "source_sha256": "ac7cf5b2fc565e0bb89eb944bb1f3b6b1066fef91779d408522d2c133a68b559",
-    "apk_sha256": "556d4228216e3dee968705f0c5d1e840ed6c24de8bf5c94480f7c7097092ceda",
+    "source_sha256": "ec17a0f721f7daae865e2aaf13300039efbf005465b03593a100958543800d51",
+    "apk_sha256": "ac1a3cf8d9949181f0ef67f982a2fa0edad4a125cdb3fa73fa0a5b13391e8481",
     "certificate_sha256": "873ade52ee8f42486e0d73e0c461177a4f660f19e600c2cef148a7872db960e9",
     "matches_previous_phase3_certificate": true,
-    "bytes": 7308972,
+    "bytes": 7310195,
     "package_id": "com.swadconnect.customer",
     "version_name": "1.0",
     "version_code": "1",
@@ -30,22 +30,27 @@
       "Order support & refund requests",
       "/customer/operations",
       "Request timeline",
-      "Item claims"
+      "Item claims",
+      "/customer/growth/coupons",
+      "Reward point discount",
+      "Swad reward points",
+      "reward_points"
     ],
     "js_chunks": 16,
     "native_push_configuration": "no Firebase credentials supplied; no-FCM QA build",
-    "native_install_tested": false
+    "native_install_tested": false,
+    "build_method": "fresh Gradle debug"
   },
   {
     "file": "SwadConnect-partner-emulator-debug.apk",
     "status": "PASS",
     "role": "partner",
     "mode": "emulator",
-    "source_sha256": "ac7cf5b2fc565e0bb89eb944bb1f3b6b1066fef91779d408522d2c133a68b559",
-    "apk_sha256": "0b95ba54b7a7ac4629990a77de48a935cd6db62fb15330681e23485463440f85",
+    "source_sha256": "ec17a0f721f7daae865e2aaf13300039efbf005465b03593a100958543800d51",
+    "apk_sha256": "636c51271dc7f943af61b15fbd247513c6b552c1a859a7861eafe0f752393988",
     "certificate_sha256": "873ade52ee8f42486e0d73e0c461177a4f660f19e600c2cef148a7872db960e9",
     "matches_previous_phase3_certificate": true,
-    "bytes": 4922596,
+    "bytes": 4509486,
     "package_id": "com.swadconnect.partner",
     "version_name": "1.0",
     "version_code": "1",
@@ -61,22 +66,26 @@
     "feature_markers": [
       "Select restaurant",
       "/partner/promotions/performance",
-      "Offer performance"
+      "Offer performance",
+      "Restaurant coupon campaigns",
+      "/growth/campaigns",
+      "Payout statements"
     ],
-    "js_chunks": 16,
+    "js_chunks": 17,
     "native_push_configuration": "no Firebase credentials supplied; no-FCM QA build",
-    "native_install_tested": false
+    "native_install_tested": false,
+    "build_method": "recompiled web assets; identical previously compiled native shell; re-signed debug"
   },
   {
     "file": "SwadConnect-rider-emulator-debug.apk",
     "status": "PASS",
     "role": "rider",
     "mode": "emulator",
-    "source_sha256": "ac7cf5b2fc565e0bb89eb944bb1f3b6b1066fef91779d408522d2c133a68b559",
-    "apk_sha256": "5de6853948544a0b9977bbc55a99717c9d93b9df2377034d8f3740a613eaf324",
+    "source_sha256": "ec17a0f721f7daae865e2aaf13300039efbf005465b03593a100958543800d51",
+    "apk_sha256": "471216c92795183a1b8f3fcf56f935c71e88c6e7a246f6ca260ec4d5cb63d990",
     "certificate_sha256": "873ade52ee8f42486e0d73e0c461177a4f660f19e600c2cef148a7872db960e9",
     "matches_previous_phase3_certificate": true,
-    "bytes": 4925949,
+    "bytes": 4512896,
     "package_id": "com.swadconnect.rider",
     "version_name": "1.0",
     "version_code": "1",
@@ -92,22 +101,24 @@
     "feature_markers": [
       "Nearby delivery offers",
       "/rider/dispatch/availability",
-      "SwadBackgroundTracking"
+      "SwadBackgroundTracking",
+      "Payout statements"
     ],
     "js_chunks": 9,
     "native_push_configuration": "no Firebase credentials supplied; no-FCM QA build",
-    "native_install_tested": false
+    "native_install_tested": false,
+    "build_method": "recompiled web assets; identical previously compiled native shell; re-signed debug"
   },
   {
     "file": "SwadConnect-admin-emulator-debug.apk",
     "status": "PASS",
     "role": "admin",
     "mode": "emulator",
-    "source_sha256": "ac7cf5b2fc565e0bb89eb944bb1f3b6b1066fef91779d408522d2c133a68b559",
-    "apk_sha256": "7ca12de6c97c5e0d9d8e8b5cf96047b5048d5b9a93514885b21f6b694cb5c65e",
+    "source_sha256": "ec17a0f721f7daae865e2aaf13300039efbf005465b03593a100958543800d51",
+    "apk_sha256": "8cf703c6fcf1a5cc4e4b0a9d65331a2efe6aed3e4441352f140ddf5c57930ed1",
     "certificate_sha256": "873ade52ee8f42486e0d73e0c461177a4f660f19e600c2cef148a7872db960e9",
     "matches_previous_phase3_certificate": true,
-    "bytes": 4939588,
+    "bytes": 4529551,
     "package_id": "com.swadconnect.admin",
     "version_name": "1.0",
     "version_code": "1",
@@ -127,10 +138,15 @@
       "/refund/reconcile",
       "/refund/withdraw",
       "Lifecycle timeline",
-      "Automatic dispatch"
+      "Automatic dispatch",
+      "Checkout campaigns",
+      "Loyalty and referral policy",
+      "/admin/growth/reward-policy",
+      "Finance operations"
     ],
-    "js_chunks": 11,
+    "js_chunks": 12,
     "native_push_configuration": "no Firebase credentials supplied; no-FCM QA build",
-    "native_install_tested": false
+    "native_install_tested": false,
+    "build_method": "recompiled web assets; identical previously compiled native shell; re-signed debug"
   }
 ]

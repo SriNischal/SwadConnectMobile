@@ -102,19 +102,21 @@ export function SharedGroupCart(){
    </article>}
  </section>;
 }
-type Rewards={points:number;inviteCode?:string;referralApplied:boolean;qualifiedReferrals:number;recent:{id:number;kind:string;points:number;created_at:number}[]};
+type Rewards={points:number;redemptionEnabled:boolean;deliveryPoints:number;referralPoints:number;expiryDays:number;referralMinimum:number;pointValue:number;expiredPoints:number;reversedSpentPoints:number;verified:boolean;spends:{order_id:number;points:number;discount_paise:number;created_at:number;released_at:number|null}[];inviteCode?:string;referralApplied:boolean;qualifiedReferrals:number;recent:{id:number;kind:string;points:number;created_at:number;expiresAt:number|null;reversedAt:number|null;used:number}[]};
 export function RewardPoints(){
  const [data,setData]=useState<Rewards|null>(null);const [code,setCode]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [message,setMessage]=useState('');
  async function load(){setData(await connected.request<Rewards>('/customer/rewards'));}
  useEffect(()=>{void load().catch(e=>setError(err(e)));},[]);
  async function act(fn:()=>Promise<void>){setBusy(true);setError('');setMessage('');try{await fn();await load();}catch(e){setError(err(e));}finally{setBusy(false);}}
  return <section className="sc-feature-panel"><h2>Swad reward points</h2>
-   <p className="m">Earn 10 points per completed delivery from this release onward. Eligible referrals earn 25 points each after the referred customer completes their first order. These are non-cash pilot points, not a wallet, payment method or redeemable balance.</p>
+   <p className="m">Earn {data?.deliveryPoints??"—"} points per completed delivery and {data?.referralPoints??"—"} each for eligible referrals. New points expire after {data?.expiryDays??"—"} days. {data?.redemptionEnabled?"Redeem verified-account points for food discounts at immediate checkout.":"Redemption is currently disabled."} Points are not wallet money or transferable cash.</p>
    {error&&<p role="alert" className="sc-feature-error">{error}</p>}{message&&<p role="status">{message}</p>}
-   <div className="sc-feature-metrics"><div className="sc-feature-panel"><span>Points earned</span><strong>{data?.points??'—'}</strong></div><div className="sc-feature-panel"><span>Qualified referrals</span><strong>{data?.qualifiedReferrals??'—'}</strong></div></div>
+   <div className="sc-feature-metrics"><div className="sc-feature-panel"><span>Available points</span><strong>{data?.points??'—'}</strong></div><div className="sc-feature-panel"><span>Qualified referrals</span><strong>{data?.qualifiedReferrals??'—'}</strong></div></div>
    <div className="sc-feature-actions"><button className="btn alt" disabled={busy} onClick={()=>void act(async()=>{})}>Refresh points</button>{!data?.inviteCode&&<button className="btn" disabled={busy} onClick={()=>void act(async()=>{await connected.request('/customer/rewards/invite',{});})}>Create referral code</button>}</div>
    {data?.inviteCode&&<label className="sc-feature-field">Share your referral code<input readOnly value={data.inviteCode}/></label>}
    {!data?.referralApplied&&<form onSubmit={e=>{e.preventDefault();void act(async()=>{await connected.request('/customer/rewards/referral',{code:code.trim()});setCode('');setMessage('Referral linked. Points are earned after the first completed delivery.');});}}><label className="sc-feature-field">Friend's referral code (before first order)<input required maxLength={80} value={code} onChange={e=>setCode(e.target.value)}/></label><button className="btn alt" disabled={busy||!code.trim()}>Apply referral</button></form>}
-   <h3>Recent points activity</h3>{data?.recent.map(x=><p key={x.id}>{x.kind==='delivery'?'Completed delivery':'Qualified referral'} · +{x.points} points <span className="m">· {fmt(x.created_at)}</span></p>)}{data&&!data.recent.length&&<p className="m">No activity yet.</p>}
+   {data&&<p className="m">Expired: {data.expiredPoints} · Previously spent points reversed: {data.reversedSpentPoints}. Referral minimum {inr(data.referralMinimum)}.</p>}
+   <h3>Recent points activity</h3>{data?.recent.map(x=><p key={x.id}>{x.kind==='delivery'?'Completed delivery':'Qualified referral'} · {x.reversedAt?'Reversed':('+'+x.points+' points')} <span className="m">· {fmt(x.created_at)}{x.expiresAt?' · Expires '+fmt(x.expiresAt):''}{x.used?' · '+x.used+' used':''}</span></p>)}{data&&!data.recent.length&&<p className="m">No activity yet.</p>}
+   <h3>Redemptions</h3>{data?.spends?.map(x=><p key={x.order_id}>Order #{x.order_id} · {x.points} points · {x.released_at?'Restored (original expiration applies)':inr(x.discount_paise/100)+' discount'}</p>)}
  </section>;
 }

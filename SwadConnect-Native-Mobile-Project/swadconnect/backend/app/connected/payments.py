@@ -80,6 +80,7 @@ def create_intent(body:dict,request:Request):
                   coupon=text(body.get("coupon") or "",30),tip=bill["tip"],donate=False,payment="online",
                   expected_total=bill["total"],idempotency=idem,note=text(body.get("note",""),500),
                   instructions=[text(x,100) for x in array(body.get("instructions",[]),10)])
+        if bill.get("rewardPoints"):data["reward_points"]=bill["rewardPoints"]
         existing=previous
         if existing:
             if {k:v for k,v in load(existing["checkout_data"]).items() if k!="idempotency"}!={k:v for k,v in data.items() if k!="idempotency"}:fail("Checkout has changed. Start a new checkout.",409)
@@ -307,6 +308,9 @@ def update_refund(p,ref):
         changed=latest["status"]!=new_status or latest["refund_id"]!=rid
         db.execute("UPDATE payment_intents SET status=?,refund_id=?,refund_status=?,detail=?,updated_at=? WHERE id=?",
                    (new_status,rid,state,"Provider verified refund "+state,now(),p["id"]))
+        if state=="processed" and latest["order_id"]:
+            from .growth import reverse_rewards
+            reverse_rewards(db,latest["order_id"],"Full refund",restore=True)
         if changed:notify(db,p["customer_id"],"Refund update","Your refund was processed by the payment provider." if state=="processed" else "Your refund is "+state+". Check payment history.")
         return public_payment(intent(db,p["id"]))
 

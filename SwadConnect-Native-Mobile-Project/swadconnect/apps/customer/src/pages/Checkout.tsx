@@ -55,6 +55,14 @@ export default function Checkout() {
   const [payment, setPayment] = useState(CONNECTED?'cod':'upi-gpay');
   const integrations=useIntegrationStatus(connected);
   const [code, setCode] = useState('');
+  const [reward,setReward]=useState<{points:number;redemptionEnabled:boolean;verified:boolean;minRedeem:number;maxRedeem:number;pointValue:number;minCart:number;maximumPercent:number}|null>(null);
+  const [rewardInput,setRewardInput]=useState('');
+  const [rewardPoints,setRewardPoints]=useState(0);
+  const [available,setAvailable]=useState<{code:string;label:string;saving:number}[]>([]);
+  const [offerLoading,setOfferLoading]=useState(false);
+  const [offerError,setOfferError]=useState('');
+  useEffect(()=>{if(!CONNECTED)return;let live=true;connected.request<typeof reward>('/customer/rewards').then(v=>{if(live)setReward(v);}).catch(()=>{});return()=>{live=false;};},[]);
+
   const [couponsOpen, setCouponsOpen] = useState(false);
   const [addrOpen, setAddrOpen] = useState(false);
   const [customTip, setCustomTip] = useState('');
@@ -71,8 +79,10 @@ export default function Checkout() {
   const [quoteVersion,setQuoteVersion]=useState(0);
   const [placing,setPlacing]=useState(false);
   const nonce=useRef<{key:string;id:string}|null>(null);
-  const requestBody=JSON.stringify({restaurant_id:s.cart.restaurantId,address_id:s.addressId,lines:s.cart.lines,coupon:s.coupon,tip:s.tip,donate:CONNECTED?false:s.donate});
+  const requestBody=JSON.stringify({restaurant_id:s.cart.restaurantId,address_id:s.addressId,lines:s.cart.lines,coupon:s.coupon,tip:s.tip,donate:CONNECTED?false:s.donate,...(CONNECTED&&mode==='now'&&rewardPoints>0?{reward_points:rewardPoints}:{})});
   const quoteKey=requestBody+':'+quoteVersion;
+  useEffect(()=>{if(!CONNECTED||!couponsOpen||!s.addressId||!s.cart.lines.length)return;let live=true;setOfferLoading(true);setOfferError('');setAvailable([]);connected.request<{items:{code:string;label:string;saving:number}[]}>('/customer/growth/coupons',JSON.parse(requestBody)).then(v=>{if(live)setAvailable(v.items);}).catch(e=>{if(live)setOfferError(e instanceof Error?e.message:'Unable to find offers');}).finally(()=>{if(live)setOfferLoading(false);});return()=>{live=false;};},[couponsOpen,requestBody,s.addressId,s.cart.lines.length]);
+
   useEffect(()=>{
     if(!CONNECTED||!s.cart.lines.length||!s.addressId)return;
     let cancelled=false;
@@ -108,6 +118,10 @@ export default function Checkout() {
 
   const apply = (c: string) => {
     const code = c.trim().toUpperCase();
+    if(CONNECTED){
+      if(!/^[A-Z0-9_-]{3,30}$/.test(code))return setCouponError('Enter a valid coupon code.');
+      setRewardPoints(0);s.applyCoupon(code);setCouponsOpen(false);setCouponError('');return;
+    }
     const coupon = coupons.find((x) => x.code === code);
     if (!coupon && CONNECTED && /^[A-Z0-9_-]{3,30}$/.test(code)){s.applyCoupon(code);setCouponsOpen(false);setCouponError('');return;}
     if (!coupon) return setCouponError('That code is not valid.');
@@ -162,7 +176,7 @@ export default function Checkout() {
         await connected.refresh(true).catch(()=>{});
         const latest=useCustomer.getState();
         if(JSON.stringify(latest.cart.lines)===JSON.stringify(s.cart.lines)&&latest.cart.restaurantId===s.cart.restaurantId){latest.clearCart();latest.applyCoupon(null);latest.setTip(0);}
-      }else id=await s.placeOrder({payment,instructions,note:note.trim(),scheduledFor:mode==='schedule'?slot:undefined,expectedTotal:bill.total,idempotency:nonce.current.id});
+      }else id=await s.placeOrder({payment,instructions,note:note.trim(),scheduledFor:mode==='schedule'?slot:undefined,expectedTotal:bill.total,idempotency:nonce.current.id,rewardPoints:CONNECTED?rewardPoints:undefined});
     }
     catch(error){if(error instanceof PaymentPendingError){pendingCart.current=JSON.stringify([s.cart.restaurantId,s.cart.lines]);setPendingPayment(error.paymentId);}setPlaceError(error instanceof Error?error.message:'Unable to place order');if(CONNECTED)setQuoteVersion(v=>v+1);return;}
     finally{setPlacing(false);}
@@ -178,7 +192,7 @@ export default function Checkout() {
     <div className="checkout-page">
       <PageHeading title="Checkout" subtitle="Review your items, delivery and payment." back={{to:'/r/'+r.id,label:'Back to menu'}}/>
 
-      {!serviceable&&(!CONNECTED||!addr||quoteError)&&<div className="banner"><b>{addr?'The selected address is outside the delivery area or needs a mapped location.':'Save or select a complete delivery address before placing your order.'}</b><br/><button className="link" onClick={()=>setAddrOpen(true)}>Change delivery address</button></div>}
+      {!serviceable&&(!CONNECTED||!addr||quoteError)&&<div className="banner"><b>{quoteError|| (addr?'The selected address is outside the delivery area or needs a mapped location.':'Save or select a complete delivery address before placing your order.')}</b><br/><button className="link" onClick={()=>setAddrOpen(true)}>Change delivery address</button></div>}
       {CONNECTED&&validQuote&&integrations?.routes&&<section className="card" style={{padding:".75rem",marginBottom:".75rem"}}><button className="btn alt" disabled={roadBusy} onClick={()=>void checkRoad()}>{roadBusy?"Checking route…":"Check road distance and driving time"}</button>{road?.key===routeKey&&<p className="m" role="status">{road.message}</p>}</section>}
       <div className="co">
         <div>
@@ -255,7 +269,7 @@ export default function Checkout() {
               <button className={`chip${mode === 'now' ? ' on' : ''}`} aria-pressed={mode==='now'} onClick={() => setMode('now')}>
                 <Icon name="bike" /> Now · {r.eta}–{r.eta + 10} min
               </button>
-              {<button className={`chip${mode === 'schedule' ? ' on' : ''}`} aria-pressed={mode==='schedule'} onClick={() => {setMode('schedule');if(CONNECTED)setPayment('cod');}}>
+              {<button className={`chip${mode === 'schedule' ? ' on' : ''}`} aria-pressed={mode==='schedule'} onClick={() => {setMode('schedule');if(CONNECTED){setPayment('cod');setRewardPoints(0);}}}>
                 <Icon name="calendar" /> Schedule
               </button>}
             </div>
@@ -295,7 +309,7 @@ export default function Checkout() {
                 <Icon name="ticket" style={{ color: 'var(--acc)' }} />
                 <span className="g">
                   <b>{s.coupon} applied</b>
-                  <div className="m">You save {inr(bill.discount)}</div>
+                  <div className="m">{CONNECTED&&!validQuote?'Pending server validation':'You save '+inr(bill.discount)}</div>
                 </span>
                 <button className="link" onClick={() => s.applyCoupon(null)}>
                   Remove
@@ -306,11 +320,13 @@ export default function Checkout() {
                 <Icon name="ticket" style={{ color: 'var(--acc)' }} />
                 <span className="g">
                   <b>Apply a coupon</b>
-                  <div className="m">{coupons.length} offers available</div>
+                  <div className="m">{CONNECTED?'Find offers for this cart':coupons.length+' offers available'}</div>
                 </span>
                 <Icon name="chevronR" />
               </button>
             )}
+            {CONNECTED&&reward&&<div className="sc-feature-panel"><h3>Swad reward points</h3><p className="m">{reward.points} available · {reward.redemptionEnabled?inr(reward.pointValue)+' per point':'Redemption not enabled'}</p>
+              {rewardPoints>0?<><p>{rewardPoints} points selected {validQuote&&bill.rewardDiscount?('· '+inr(bill.rewardDiscount)+' saved'):''}</p><button className="btn alt sm" onClick={()=>setRewardPoints(0)}>Remove points</button></>:reward.redemptionEnabled&&mode==='now'&&reward.verified?<><label className="sc-feature-field">Points to redeem<input type="number" step="1" min={reward.minRedeem} max={Math.min(reward.maxRedeem,reward.points)} value={rewardInput} onChange={e=>setRewardInput(e.target.value)}/></label><p className="m">Minimum food subtotal {inr(reward.minCart)}. Up to {reward.maximumPercent}% off; replaces other offers.</p><button className="btn alt sm" disabled={Number(rewardInput)<reward.minRedeem||Number(rewardInput)>Math.min(reward.points,reward.maxRedeem)||!Number.isInteger(Number(rewardInput))} onClick={()=>{s.applyCoupon(null);setRewardPoints(Number(rewardInput));}}>Apply points</button></>:reward.redemptionEnabled&&!reward.verified?<Link className="link" to="/account">Verify your mobile number to redeem</Link>:null}</div>}
             {!CONNECTED&&!s.member && (
               <Link to="/account#one" className="opt" style={{ textDecoration: 'none' }}>
                 <Icon name="crown" style={{ color: 'var(--acc)' }} />
@@ -382,7 +398,7 @@ export default function Checkout() {
             </div>
             {bill.discount > 0 && (
               <div className="billrow free">
-                <span>Offer discount</span>
+                <span>{bill.rewardPoints?'Reward point discount':'Offer discount'}</span>
                 <span>− {inr(bill.discount)}</span>
               </div>
             )}
@@ -427,7 +443,8 @@ export default function Checkout() {
             <button className="btn">Apply</button>
           </form>
           {couponError&&<p className="field-error" role="alert">{couponError}</p>}
-          {coupons.map((c) => {
+          {CONNECTED&&<>{offerLoading&&<p role="status">Checking offers for this cart…</p>}{offerError&&<p role="alert" className="field-error">{offerError}</p>}{!offerLoading&&!offerError&&!available.length&&<p className="m">No matching listed coupons. You can enter a code manually.</p>}{available.map(c=><div className="opt" key={c.code} style={{cursor:'default'}}><span className="g"><b>{c.code}</b><div>{c.label}</div><div className="m">Save {inr(c.saving)} · Rechecked at checkout</div></span><button className="btn sm" onClick={()=>apply(c.code)}>Apply</button></div>)}</>}
+          {!CONNECTED&&coupons.map((c) => {
             const ok = c.apply(items, isFirstOrder(s)) > 0;
             return (
               <div key={c.code} className="opt" style={{ cursor: 'default', opacity: ok ? 1 : 0.6 }}>

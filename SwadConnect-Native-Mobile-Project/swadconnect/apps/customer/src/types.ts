@@ -93,6 +93,8 @@ export interface Bill {
   packaging: number;
   gst: number;
   discount: number;
+  rewardPoints?:number;
+  rewardDiscount?:number;
   tip: number;
   donation: number;
   total: number;

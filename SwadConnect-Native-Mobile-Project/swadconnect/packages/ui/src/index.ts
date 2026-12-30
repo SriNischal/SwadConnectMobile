@@ -28,3 +28,4 @@ export { useServerPage, type ServerPage, type PageControls } from './hooks/useSe
 export { ServerPageControls } from './components/ServerPageControls';
 export { CashReconciliation } from './components/CashReconciliation';
 export {FinanceStatements,FinanceIncentives,FinanceBatchDetail,FinanceLines,FinanceStatus,financeMoney,financeDate,financeError,toPaise,type FinanceBatch,type FinanceLine,type FinanceSummary,type IncentiveRow} from './components/FinanceStatements';
+export {GrowthCampaigns,GrowthRewardsAdmin} from './components/GrowthCampaigns';

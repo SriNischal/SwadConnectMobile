@@ -253,3 +253,7 @@ Phone-only OTP registration, bounded anonymous catalogue browsing, rotating cust
 ### Advanced finance settlement workflow
 
 The cumulative finance release adds reviewed restaurant/rider payout batches, refund liability, COD allocation, incentive credits and downloadable payout statements. See [Advanced finance](docs/advanced-finance.md) for migration 020, API paths, operating steps and limitations. It records independently verified external transfers only; it does not send bank payments.
+
+### Advanced promotions and loyalty (migration 021)
+
+See [Advanced growth campaign and reward guide](docs/advanced-growth.md) for setup, campaign rules, financial attribution, API routes and limitations.

@@ -1,7 +1,7 @@
 import FinanceWorkbench from './FinanceWorkbench';
 import {CustomerOrderResolution} from './OrderResolution';
 import {DispatchQueue,OrderCases,PaymentMonitor,SettlementPanel,ReviewsPanel,AuditPanel,ReportsPanel,PrivacyPanel,SystemPanel} from './AdminOperations';
-import { CashReconciliation, IntegrationStatusPanel, CouponManager, PaymentLedger, WorkflowReview, FeatureCenter, choice, textField, numberField, dateField, timeField, checkField, noteField, localToday, type FeatureModule } from '@swad/ui';
+import { GrowthCampaigns, GrowthRewardsAdmin, CashReconciliation, IntegrationStatusPanel, CouponManager, PaymentLedger, WorkflowReview, FeatureCenter, choice, textField, numberField, dateField, timeField, checkField, noteField, localToday, type FeatureModule } from '@swad/ui';
 import { inr, LIVE_ORDER_STATUSES } from '@swad/shared';
 import { useAdmin } from '../store/useAdminStore';
 import { CONNECTED, connected } from '../services/connected';
@@ -39,6 +39,8 @@ export default function PlatformTools(){
   ];
   if(CONNECTED){
     const replace=(id:string,changes:Partial<FeatureModule>)=>Object.assign(modules.find(m=>m.id===id)!,{dependency:undefined,fields:undefined,records:undefined,metrics:undefined,notice:undefined,checklist:undefined,...changes});
+    replace('campaigns',{description:'Manage platform coupons, location, eligibility, budgets and performance.',extra:<GrowthCampaigns client={connected} role="admin"/>});
+    modules.push({id:'reward-policy',category:'Marketing',title:'Loyalty and referrals',icon:'percent',description:'Set redemption, expiration and referral eligibility rules and review actual reward activity.',extra:<GrowthRewardsAdmin client={connected}/>});
     replace('dispatch',{description:'Configure city-level automatic dispatch, monitor offers and manually assign unassigned orders.',extra:<DispatchQueue/>});
     replace('payments',{description:'Browse actual server payment intents; review eligible full refunds.',extra:<PaymentMonitor/>});
     replace('refunds',{description:'Review captured payment exceptions and submit eligible full refunds.',extra:<PaymentMonitor reviewOnly/>});

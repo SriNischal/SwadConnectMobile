@@ -36,7 +36,7 @@ interface Actions {
   applyCoupon: (code: string | null) => void;
   setTip: (n: number) => void;
   toggleDonate: () => void;
-  placeOrder: (o: { payment: string; instructions: string[]; note: string; scheduledFor?: string; expectedTotal?:number; idempotency?:string }) => number | Promise<number>;
+  placeOrder: (o: { payment: string; instructions: string[]; note: string; scheduledFor?: string; expectedTotal?:number; idempotency?:string; rewardPoints?:number }) => number | Promise<number>;
   cancelOrder: (id: number) => void;
   rateOrder: (id: number, food: number, rider: number, text: string) => void;
   reorder: (id: number) => void;
@@ -272,7 +272,7 @@ if(CONNECTED){
     selectAddress:(id)=>connected.send('selectAddress',id),
     placeOrder:async (o)=>{
       const s=useCustomer.getState();
-      const id=await connected.command('placeOrder',[{restaurant_id:s.cart.restaurantId,address_id:s.addressId,lines:s.cart.lines,coupon:s.coupon,tip:s.tip,donate:s.donate,payment:o.payment,instructions:o.instructions,note:o.note,scheduledFor:o.scheduledFor,expected_total:o.expectedTotal,idempotency:o.idempotency}]);
+      const id=await connected.command('placeOrder',[{restaurant_id:s.cart.restaurantId,address_id:s.addressId,lines:s.cart.lines,coupon:s.coupon,tip:s.tip,donate:s.donate,payment:o.payment,instructions:o.instructions,note:o.note,scheduledFor:o.scheduledFor,expected_total:o.expectedTotal,idempotency:o.idempotency,...(o.rewardPoints?{reward_points:o.rewardPoints}:{})}]);
       useCustomer.setState({cart:{restaurantId:null,lines:[]},coupon:null,tip:0,donate:false});
       return Number(id);
     },

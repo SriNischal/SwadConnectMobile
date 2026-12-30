@@ -318,8 +318,12 @@ def price_quote(db,user,data):
     donate=flag(data.get("donate",False))
     if donate:fail("Donation collection is not configured",409)
     code=text(data.get("coupon") or "",30).upper()
-    discount=0; coupon_free=False
-    first=not one(db,"SELECT id FROM orders WHERE customer_id=? AND status NOT IN ('cancelled','rejected')",(user["id"],))
+    from .growth import first_order, evaluate_coupon, reward_discount
+    discount=0; coupon_free=False; campaign_cost=0; merchant_discount=0
+    reward_points=integer(data.get("reward_points",0),0,10000)
+    if reward_points and code:fail("Choose either a coupon or reward points, not both",409)
+    first=first_order(db,user["id"])
+    delivery=money(p["fee"]); platform=money(st["fee"]); packaging=2000
     if code=="SWAD50":
         if not first or items<19900: fail("SWAD50 is not eligible",409)
         discount=min(10000,items//2)
@@ -327,22 +331,21 @@ def price_quote(db,user,data):
         if items<39900: fail("FEAST60 requires ₹399",409)
         discount=6000
     elif code:
-        c=one(db,"SELECT * FROM platform_coupons WHERE code=? AND enabled=1",(code,))
-        today=datetime.now(IST).date().isoformat()
-        if not c or not c["starts"]<=today<=c["ends"] or items<c["minimum"]:fail("Coupon unavailable or minimum order not met",409)
-        count=one(db,"SELECT COUNT(*) n FROM coupon_redemptions cr JOIN orders o ON o.id=cr.order_id WHERE cr.code=? AND o.status NOT IN ('cancelled','rejected')",(code,))["n"]
-        if count>=c["redemption_limit"] or c["audience"]=="New customers" and not first or c["audience"]=="Returning customers" and first:fail("Coupon eligibility or redemption limit not met",409)
-        if c["kind"]=="Percentage":discount=min(items,int((Decimal(items)*Decimal(str(c["value"]))/100).quantize(Decimal("1"),rounding=ROUND_HALF_UP)))
-        elif c["kind"]=="Fixed rupee amount":discount=min(items,money(c["value"]))
-        elif c["kind"]=="Free delivery":coupon_free=True
-        else:fail("Coupon configuration invalid",409)
+        c=one(db,"SELECT * FROM platform_coupons WHERE code=?"+(" FOR UPDATE" if db.write else ""),(code,))
+        discount,coupon_free,campaign_cost=evaluate_coupon(db,c,user,r,addr,items,first,delivery)
+        if c["restaurant_id"] is not None:merchant_discount=discount
+    elif reward_points:
+        discount=reward_discount(db,user["id"],reward_points,items)
     else:
-        _,discount=choose_merchant_offer(db,r["id"],items)
-    waived=items>=29900 or coupon_free; delivery=money(p["fee"]); platform=money(st["fee"]); packaging=2000
+        _,discount=choose_merchant_offer(db,r["id"],items);merchant_discount=discount
+    waived=items>=29900 or coupon_free
     gst=int((Decimal(items)*Decimal("0.05")).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
     donation=300 if donate else 0
     total=items+(0 if waived else delivery)+platform+packaging+gst-discount+tip+donation
     bill=dict(items=rupees(items),delivery=rupees(delivery),deliveryWaived=waived,platform=rupees(platform),packaging=rupees(packaging),gst=rupees(gst),discount=rupees(discount),tip=rupees(tip),donation=rupees(donation),total=rupees(total))
+    # Optional extension fields keep legacy clients and old finance snapshots compatible.
+    if reward_points:bill.update(rewardPoints=reward_points,rewardDiscount=rupees(discount))
+    if code and code not in ("SWAD50","FEAST60"):bill.update(campaignCost=rupees(campaign_cost),campaignMerchantDiscount=rupees(merchant_discount))
     return r,addr,lines,bill,km
 
 
@@ -401,6 +404,8 @@ def event(db,o,status,user,extra=""):
             db.execute("UPDATE dish_inventory SET quantity=quantity+?,updated_at=? WHERE dish_id=?",(reserved["quantity"],now(),reserved["dish_id"]))
             db.execute("UPDATE stock_reservations SET released=1 WHERE order_id=? AND dish_id=?",(o["id"],reserved["dish_id"]))
     if status in ("cancelled","rejected"):
+        from .growth import reverse_rewards
+        reverse_rewards(db,o["id"],status,restore=True)
         db.execute("UPDATE payment_intents SET status='refund_required',detail='Order cancelled or rejected; full refund requires admin review',updated_at=? WHERE order_id=? AND status='completed'",(now(),o["id"]))
     audit(db,user["id"],f"Order #{o['id']}: {status}")
 
@@ -431,10 +436,11 @@ def place(db,user,data,captured_intent=None):
     pay=dict(b=pay_settings["base"],d=d,p=peak,tip=bill["tip"],t=round(pay_settings["base"]+d+peak+bill["tip"],2))
     coupon=text(data.get("coupon") or "",30).upper()
     payload=dict(restaurantId=r["public_id"],restaurantName=p["name"],restaurantArea=p["area"],restaurantStreet=p["street"],restaurantCity=p["city"],restaurantCoordinates=p.get("coordinates"),
-                 customerName=user["name"],address=addr,lines=lines,bill=bill,payment="online" if captured_intent else "cod",instructions=instructions,note=note,km=km, riderPay=pay,commission=r["commission"],commissionGst=pay_settings["gst"],merchantDiscount=bill["discount"] if not coupon else 0)
-    if not coupon and bill["discount"]:
+                 customerName=user["name"],address=addr,lines=lines,bill=bill,payment="online" if captured_intent else "cod",instructions=instructions,note=note,km=km, riderPay=pay,commission=r["commission"],commissionGst=pay_settings["gst"],merchantDiscount=bill.get("campaignMerchantDiscount",0) if coupon else (0 if bill.get("rewardPoints") else bill["discount"]))
+    if not coupon and bill["discount"] and not bill.get("rewardPoints"):
         offer,_=choose_merchant_offer(db,r["id"],money(bill["items"]))
         if offer:payload["merchantOffer"]=offer
+    if "campaignCost" in bill:payload["campaignCode"]=coupon
     st="accepted" if r["auto_accept"] else "placed"
     # PostgreSQL identity sequence generates unique IDs without a table-wide MAX query.
     oid=insert(db,"""INSERT INTO orders(customer_id,restaurant_id,status,created_at,accepted_at,prep_minutes,payload,code_digest,code_secret,idempotency)
@@ -450,7 +456,10 @@ def place(db,user,data,captured_intent=None):
             if stock["quantity"]>stock["threshold"]>=stock["quantity"]-line["qty"]:
                 notify(db,r["owner_id"],"Low menu stock",line["name"]+" is at or below its stock threshold.",preference=("alerts","stock"),scope=r["id"])
     if coupon and one(db,"SELECT code FROM platform_coupons WHERE code=?",(coupon,)):
-        db.execute("INSERT INTO coupon_redemptions VALUES(?,?)",(oid,coupon))
+        db.execute("INSERT INTO coupon_redemptions(order_id,code,discount_paise) VALUES(?,?,?)",(oid,coupon,money(bill.get("campaignCost",0))))
+    if bill.get("rewardPoints"):
+        from .growth import spend_points
+        spend_points(db,user["id"],oid,bill["rewardPoints"],money(bill["rewardDiscount"]))
     o=one(db,"SELECT * FROM orders WHERE id=?",(oid,));event(db,o,st,user)
     notify(db,r["owner_id"],"New order",f"Order #{oid} received",preference=("alerts","orders"),scope=r["id"])
     return oid
