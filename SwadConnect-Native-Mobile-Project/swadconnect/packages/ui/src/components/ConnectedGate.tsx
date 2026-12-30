@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
-import { isNativeMobile, type ConnectedClient, type ServerState } from '@swad/shared';
+import { isNativeMobile, canUseBackgroundTracking, backgroundTrackingStatus, stopBackgroundTracking, type NativeTrackingStatus, type ConnectedClient, type ServerState } from '@swad/shared';
 import { ToastContext, useToast } from './Toast';
 import { Modal } from './Modal';
 import { PhoneVerification } from './PhoneVerification';
 import { AccountSecurity } from './AccountSecurity';
+import { GuestCatalogue } from './GuestCatalogue';
 import { CustomerPhoneRegistration } from './CustomerPhoneRegistration';
 import { NotificationPanel, useNativePushRefresh } from './NotificationPanel';
 
@@ -23,12 +24,15 @@ function ActiveGate({client,apply,reset,children}:Props){
   const [ready,setReady]=useState(false);
   useNativePushRefresh(client,signed);
   const [register,setRegister]=useState(false);
+  const [guest,setGuest]=useState(false);
   const [phoneRegistration,setPhoneRegistration]=useState(false);
   const [authMode,setAuthMode]=useState<'otp'|'reset'|null>(null);
   const [securityOpen,setSecurityOpen]=useState(false);
   const [notificationOpen,setNotificationOpen]=useState(false);
   const [busy,setBusy]=useState(false);
   const [status,setStatus]=useState('');
+  const [offline,setOffline]=useState(navigator.onLine===false);
+  const [reconnecting,setReconnecting]=useState(false);
   const [error,setError]=useState(false);
   const [shops,setShops]=useState<Shop[]>([]);
   const [active,setActive]=useState<number|undefined>();
@@ -48,14 +52,16 @@ function ActiveGate({client,apply,reset,children}:Props){
     let lastErrorAt=0;
     let debounce:number|undefined;
     const tick=async()=>{
-      if(disposed||running||!client.signedIn||client.busy)return;
+      if(disposed||running||!client.signedIn||client.busy||navigator.onLine===false)return;
       if(!dirty&&Date.now()-last<(document.visibilityState==='hidden'?120000:client.realtimeConnected?30000:5000))return;
       running=true;dirty=false;last=Date.now();
-      try{await client.refresh();last=Date.now();if(!disposed&&client.signedIn&&!client.busy)setStatus(v=>v.startsWith('Connection lost')?'Connected':v);}
+      try{await client.refresh();last=Date.now();if(!disposed)setReconnecting(false);if(!disposed&&client.signedIn&&!client.busy)setStatus(v=>v.startsWith('Connection lost')?'Connected':v);}
       catch(e){if(!disposed&&client.signedIn&&Date.now()-lastErrorAt>15000){lastErrorAt=Date.now();feedback('Connection lost — '+(e instanceof Error?e.message:'check the backend'),true);}}
       finally{running=false;}
     };
     const stopEvents=client.subscribeEvents(event=>{
+      if(event==='connection_offline'){setOffline(true);setReconnecting(false);dirty=true;return;}
+      if(event==='connection_resume'){setOffline(false);setReconnecting(true);dirty=true;void tick();return;}
       if(event!=='state_changed')return;
       dirty=true;
       if(debounce===undefined)debounce=window.setTimeout(()=>{debounce=undefined;void tick();},500+Math.random()*400);
@@ -89,6 +95,7 @@ function ActiveGate({client,apply,reset,children}:Props){
     <section className="card" style={{width:'min(100%,30rem)',padding:'1.5rem',margin:0}}>
       <div className="lab">SwadConnect · {client.role}</div>
       <h1>{signed?'Connecting your account':register?'Create your account':'Sign in to SwadConnect'}</h1>
+      {offline&&<p role="status">You’re offline. Reconnect to sign in or load your account.</p>}
       {signed?<><p className="m">Loading your shared account from the backend.</p><button className="btn alt" onClick={()=>void client.refresh(true).catch(e=>feedback(String(e),true))}>Retry</button> <button className="btn alt" onClick={()=>void client.signOut()}>Sign out</button></>:<form style={{display:'grid',gap:'.8rem'}} onSubmit={e=>{e.preventDefault();void submit();}}>
         {register&&<label className="lab">Your name<input autoComplete="name" value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></label>}
         {register&&client.role==='partner'&&<label className="lab">Restaurant name<input value={form.restaurant_name} onChange={e=>setForm({...form,restaurant_name:e.target.value})} required/></label>}
@@ -99,15 +106,19 @@ function ActiveGate({client,apply,reset,children}:Props){
         {client.role!=='admin'&&<button className="btn alt" type="button" onClick={()=>{setRegister(!register);setStatus('');setError(false);setForm(v=>({...v,password:'',totp_code:''}));}} disabled={busy}>{register?'Already registered? Sign in':'Create an account'}</button>}
         {client.role==='admin'&&<p className="m">Admin accounts are created by the backend administrator.</p>}
       </form>}
-      {!signed&&register&&client.role==='customer'&&<button className="btn alt" style={{marginTop:'.75rem',width:'100%'}} onClick={()=>setPhoneRegistration(true)}>Register with verified mobile</button>}
+      {!signed&&client.role==='customer'&&<button className="btn alt" style={{marginTop:'.75rem',width:'100%'}} onClick={()=>setPhoneRegistration(true)}>Register with verified mobile</button>}
+      {!signed&&client.role==='customer'&&<button className="btn alt" style={{marginTop:'.75rem',width:'100%'}} onClick={()=>setGuest(true)}>Browse as guest</button>}
+      {guest&&!signed&&<Modal title="Explore restaurants" closeLabel="Back to sign in" onClose={()=>setGuest(false)}><GuestCatalogue client={client}/></Modal>}
       {phoneRegistration&&client.role==='customer'&&!signed&&<Modal title="Register with verified mobile" closeLabel="Close" onClose={()=>setPhoneRegistration(false)}><CustomerPhoneRegistration client={client} onDone={()=>setPhoneRegistration(false)}/></Modal>}
       {!signed&&!register&&<div className="sc-auth-links" style={{marginTop:'.75rem'}}><button className="btn alt sm" type="button" onClick={()=>openAuth('otp')} disabled={busy}>Sign in with OTP</button><button className="btn alt sm" type="button" onClick={()=>openAuth('reset')} disabled={busy}>Forgot password?</button></div>}
       {authMode&&<Modal title={authMode==='otp'?'Sign in with OTP':'Recover password'} closeLabel="Close" onClose={()=>setAuthMode(null)}><PhoneVerification client={client} purpose={authMode==='otp'?'login':'reset'} onDone={finishAuth}/></Modal>}
       {status&&<p role={error?'alert':'status'} style={{overflowWrap:'anywhere',color:error?'var(--bad)':'var(--mute)'}}>{status}</p>}
     </section>
   </main>;
-  if(loadedPath!==pathname)return <main className="card" style={{margin:'1rem',padding:'1rem'}}><p role="status">Loading this screen…</p>{error&&<p role="alert">{status}</p>}<button className="btn alt" onClick={()=>void client.refresh(true).catch(e=>feedback(String(e),true))}>Retry</button> <button className="btn alt" onClick={()=>void client.signOut()}>Sign out</button></main>;
+  if(loadedPath!==pathname)return <main className="card" style={{margin:'1rem',padding:'1rem'}}>{client.role==='rider'&&<BackgroundTrackingIndicator/>}<p role="status">{offline?'Offline — reconnect to load this screen.':'Loading this screen…'}</p>{error&&<p role="alert">{status}</p>}<button className="btn alt" onClick={()=>void client.refresh(true).catch(e=>feedback(String(e),true))}>Retry</button> <button className="btn alt" onClick={()=>void client.signOut()}>Sign out</button></main>;
   return <>
+    {offline||reconnecting?<div role="status" style={{padding:'.6rem .85rem',background:'var(--panel2)',borderBottom:'1px solid var(--line)',overflowWrap:'anywhere'}}>{offline?'Offline · displayed information may be out of date. Changes cannot be submitted while offline.':'Reconnecting · refreshing your account…'}</div>:null}
+    {client.role==='rider'&&<BackgroundTrackingIndicator/>}
     <div className="connected-bar" aria-label="Server connection" style={{display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:'.45rem',padding:'.45rem max(.75rem,env(safe-area-inset-left))',background:'var(--panel2)',borderBottom:'1px solid var(--line)',fontSize:'.8rem',overflowWrap:'anywhere'}}>
       <span role={error?'alert':'status'} style={{color:error?'var(--bad)':'var(--mute)'}}>{status||'Connected · automatic updates'}</span>
       <div className="sc-feature-actions"><button className="btn alt sm" onClick={()=>setSecurityOpen(true)}>Account security</button><button className="btn alt sm" onClick={()=>setNotificationOpen(true)}>Notifications</button></div>
@@ -124,4 +135,21 @@ function ActiveGate({client,apply,reset,children}:Props){
       <div key={epoch}>{children}</div>
     </ToastContext.Provider>
   </>;
+}
+
+function BackgroundTrackingIndicator(){
+  const [tracking,setTracking]=useState<NativeTrackingStatus>();
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    if(!canUseBackgroundTracking())return;
+    let active=true;
+    const read=()=>void backgroundTrackingStatus().then(v=>{if(active)setTracking(v);}).catch(()=>{});
+    read();const timer=window.setInterval(read,1500);
+    return ()=>{active=false;clearInterval(timer);};
+  },[]);
+  if(!tracking?.active)return null;
+  return <div role="status" style={{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:'.4rem',padding:'.6rem .85rem',background:'var(--panel2)',borderBottom:'1px solid var(--line)'}}>
+    <span>Background location · {tracking.message}{tracking.lastSent>0?' · Last upload '+new Date(tracking.lastSent).toLocaleTimeString():''}{error&&' · '+error}</span>
+    <button className="btn alt sm" onClick={()=>void stopBackgroundTracking().then(()=>setTracking(undefined)).catch(()=>setError('Open device settings or the tracking notification to stop sharing.'))}>Stop sharing</button>
+  </div>;
 }

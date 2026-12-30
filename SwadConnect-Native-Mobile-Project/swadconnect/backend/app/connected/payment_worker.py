@@ -60,7 +60,8 @@ def handle(job):
         rid=provider_id(job["refund_id"],"rfnd")
         ref=providers.razorpay("/payments/"+payid+"/refunds/"+rid)
         if ref.get("id")!=rid:raise HTTPException(502,"Refund reference mismatch")
-        update_refund(p,ref)
+        from .order_resolution import handle_partial_webhook
+        if not handle_partial_webhook(p,ref):update_refund(p,ref)
         return
 
     gid=provider_id(job["gateway_order_id"],"order")
@@ -131,6 +132,8 @@ def loop(stop):
             worked=run_once()
             if not stop.is_set() and time.monotonic()-last_due>=15:
                 reconcile_due()
+                from .order_resolution import reconcile_partial_due
+                reconcile_partial_due()
                 last_due=time.monotonic()
             stop.wait(.2 if worked else 2)
         except Exception as exc:

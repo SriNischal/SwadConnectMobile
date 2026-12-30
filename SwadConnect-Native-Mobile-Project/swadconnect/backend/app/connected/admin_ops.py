@@ -190,7 +190,9 @@ def payments(request:Request,limit:Limit=25,cursor:Annotated[str|None,Query(max_
     with transaction() as db:
         actor(db,request,"admin")
         sql="""SELECT p.id,p.status,p.amount,p.currency,p.order_id,p.created_at,p.updated_at,
-          p.refund_status,p.refund_id,p.gateway_payment_id,p.gateway_order_id,p.provider_mode,p.detail,o.status order_status
+          p.refund_status,p.refund_id,p.gateway_payment_id,p.gateway_order_id,p.provider_mode,p.detail,o.status order_status,
+          (SELECT coalesce(sum(amount_paise) FILTER (WHERE status='processed'),0) FROM customer_partial_refunds WHERE payment_id=p.id) partial_processed,
+          EXISTS(SELECT 1 FROM customer_partial_refunds WHERE payment_id=p.id AND status<>'withdrawn') has_partial
           FROM payment_intents p LEFT JOIN orders o ON o.id=p.order_id WHERE true"""
         args=[]
         if status=="review":sql+=" AND p.status IN ('creating','creation_review','captured_review','refund_required','refund_review','refund_pending','refund_submitting')"
@@ -204,7 +206,8 @@ def payments(request:Request,limit:Limit=25,cursor:Annotated[str|None,Query(max_
         def project(p):
             return dict(id=p["id"],status=p["status"],amount=p["amount"],currency=p["currency"],orderId=p["order_id"],providerMode=p["provider_mode"],gatewayOrderId=p["gateway_order_id"],detail=p["detail"],
                 orderStatus=p["order_status"],createdAt=p["created_at"],updatedAt=p["updated_at"],refundStatus=p["refund_status"],
-                canRefund=bool(p["gateway_payment_id"] and not p["refund_id"] and p["status"] in ("captured_review","refund_required","completed")
+                partialRefundedPaise=p["partial_processed"],hasPartialRefund=p["has_partial"],
+                canRefund=bool(p["gateway_payment_id"] and not p["has_partial"] and not p["refund_id"] and p["status"] in ("captured_review","refund_required","completed")
                     and (not p["order_id"] or p["order_status"] in ("cancelled","rejected"))))
         return page_result(recs,limit,lambda rs:[project(r) for r in rs],lambda r:f"{r['created_at']}:{r['id']}")
 

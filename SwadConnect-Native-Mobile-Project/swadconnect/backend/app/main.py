@@ -30,6 +30,8 @@ from app.connected.photos import router as photos
 from app.connected.realtime import Hub, router as realtime
 from app.connected.phase3 import router as phase3
 from app.connected.customer_ops import router as customer_ops
+from app.connected.advanced_accounts import router as advanced_accounts
+from app.connected.order_resolution import router as order_resolution
 from app.connected.partner_ops import router as partner_ops
 from app.connected.rider_ops import router as rider_ops
 from app.connected.kyc import router as kyc
@@ -93,7 +95,7 @@ def create_app():
     origins=[o.strip() for o in origins if o.strip()]
     if "*" in origins:raise RuntimeError("Use explicit SWAD_CORS_ORIGINS; wildcard origins not supported")
     app.state.allowed_origins=set(origins)
-    app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type"],expose_headers=["Retry-After"])
+    app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type","X-Swad-Session"],expose_headers=["Retry-After"])
     @app.middleware("http")
     async def no_cache(request:Request,call_next):
         start=time.perf_counter();rid=uuid.uuid4().hex
@@ -166,6 +168,8 @@ def create_app():
     app.include_router(promotion_analytics,prefix="/api/v1")
     app.include_router(support_triage,prefix="/api/v1")
     app.include_router(customer_ops,prefix="/api/v1")
+    app.include_router(advanced_accounts,prefix="/api/v1")
+    app.include_router(order_resolution,prefix="/api/v1")
     app.include_router(partner_ops,prefix="/api/v1")
     app.include_router(rider_ops,prefix="/api/v1")
     app.include_router(kyc,prefix="/api/v1")

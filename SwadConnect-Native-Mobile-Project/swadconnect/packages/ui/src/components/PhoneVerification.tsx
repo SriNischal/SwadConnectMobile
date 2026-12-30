@@ -57,9 +57,9 @@ export function PhoneVerification({client,purpose,onDone}:{client:ConnectedClien
     if(purpose==='reset'&&newPassword!==confirm){setError('Passwords do not match.');return;}
     inFlight.current=true;setBusy(true);setError('');
     try{
-      const result=await client.request<{access_token?:string;reset?:boolean;verified?:boolean}>('/auth/otp/verify',{challenge_id:challenge,code,...(purpose==='reset'?{new_password:newPassword}:{})});
+      const result=await client.request<{access_token?:string;refresh_token?:string;expires_at?:number;refresh_expires_at?:number;reset?:boolean;verified?:boolean}>('/auth/otp/verify',{challenge_id:challenge,code,...(purpose==='reset'?{new_password:newPassword}:{})});
       if(!mounted.current)return;
-      if(purpose==='login'&&result.access_token){await client.acceptSession(result.access_token);onDone();return;}
+      if(purpose==='login'&&result.access_token){await client.acceptSession(result.access_token,result);onDone();return;}
       if(purpose==='reset'&&result.reset){clearCode();onDone('Password changed successfully. Sign in with your new password.');return;}
       if(purpose==='enroll'&&result.verified){clearCode();onDone('Mobile verified successfully. OTP sign-in and password recovery are now available.');return;}
       throw new Error('Unexpected verification response. Please try again.');

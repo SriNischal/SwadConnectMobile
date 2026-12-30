@@ -560,7 +560,7 @@ def snapshot(db,u,role,selected=None):
         fav=rows(db,"SELECT f.dish_id,r.public_id FROM favourites f JOIN restaurants r ON r.id=f.restaurant_id WHERE f.customer_id=?",(uid,))
         addr=[load(a["data"]) for a in rows(db,"SELECT data FROM addresses WHERE customer_id=? ORDER BY added_seq",(uid,))]
         pref=load(one(db,"SELECT preferences FROM customer_profiles WHERE user_id=?",(uid,))["preferences"])
-        return dict(name=u["name"],phone=u["email"],addresses=addr,favourites=[f["public_id"] for f in fav if not f["dish_id"]],favouriteDishes=[f'{f["public_id"]}:{f["dish_id"]}' for f in fav if f["dish_id"]],
+        return dict(name=u["name"],phone=("Verified mobile" if u.get("phone_only") else u["email"]),addresses=addr,favourites=[f["public_id"] for f in fav if not f["dish_id"]],favouriteDishes=[f'{f["public_id"]}:{f["dish_id"]}' for f in fav if f["dish_id"]],
             orders=customer_orders_batch(db,rows(db,"SELECT * FROM orders WHERE customer_id=? ORDER BY id DESC",(uid,))),wallet=0,member=False,
             notifications=[dict(id=n["id"],title=n["title"],body=n["body"],at=n["at"],read=bool(n["read"])) for n in rows(db,"SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 100",(uid,))],
             catalogue=catalogue(db,True),addressId=pref.get("addressId",""),tickets=tickets_for(db,uid),signedOut=False)

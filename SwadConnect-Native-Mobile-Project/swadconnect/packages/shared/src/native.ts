@@ -63,3 +63,17 @@ export function onNativeAppState(callback:(active:boolean)=>void){
 }
 
 export const onNativeResume=(callback:()=>void)=>onNativeAppState(active=>{if(active)callback();});
+
+export type NativeTrackingStatus={active:boolean;orderId:number;lastSent:number;message:string};
+type NativeTrackingPlugin={
+  prepare:()=>Promise<void>;
+  start:(options:{endpoint:string;orderId:number;shareId:string;credential:string;expiresAt:number})=>Promise<void>;
+  stop:()=>Promise<void>;
+  status:()=>Promise<NativeTrackingStatus>;
+};
+const tracking=registerPlugin<NativeTrackingPlugin>('SwadBackgroundTracking');
+export const canUseBackgroundTracking=()=>isNativeMobile()&&Capacitor.isPluginAvailable('SwadBackgroundTracking');
+export const prepareBackgroundTracking=()=>tracking.prepare();
+export const startBackgroundTracking=(options:Parameters<NativeTrackingPlugin['start']>[0])=>tracking.start(options);
+export const stopBackgroundTracking=()=>canUseBackgroundTracking()?tracking.stop():Promise.resolve();
+export const backgroundTrackingStatus=()=>canUseBackgroundTracking()?tracking.status():Promise.resolve({active:false,orderId:0,lastSent:0,message:'Not sharing'});

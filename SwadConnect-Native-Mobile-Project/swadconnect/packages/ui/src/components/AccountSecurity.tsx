@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react';
 import type {ConnectedClient} from '@swad/shared';
 import {PhoneVerification} from './PhoneVerification';
 
-type Device={id:string;createdAt:number;expiresAt:number;device:string;method:string;current:boolean};
+type Device={id:string;createdAt:number;expiresAt:number;renewableUntil?:number|null;device:string;method:string;current:boolean};
 type Event={id:number;event:string;at:number;user_id?:number};
 type Status={sessions:Device[];activeCount:number;events:Event[];mfaEnabled:boolean;mfaRequired:boolean;encryptionConfigured:boolean};
 const format=(n:number)=>n?new Date(n).toLocaleString():'Previous session';
@@ -61,7 +61,7 @@ export function AccountSecurity({client,onDone}:{client:ConnectedClient;onDone:(
     {!state.encryptionConfigured&&!state.mfaEnabled&&<p className="m">Configure the server field encryption key before enrollment.</p>}
   </section>}
   <section className="sc-feature-panel"><h3>Signed-in devices ({state.activeCount})</h3>
-    {state.sessions.map(s=><div className="sc-feature-panel" key={s.id}><strong>{s.device}{s.current?' · Current device':''}</strong><small>{label(s.method)} · {format(s.createdAt)}</small><small>Expires {format(s.expiresAt)}</small>
+    {state.sessions.map(s=><div className="sc-feature-panel" key={s.id}><strong>{s.device}{s.current?' · Current device':''}</strong><small>{label(s.method)} · {format(s.createdAt)}</small><small>Access expires {format(s.expiresAt)}</small>{s.renewableUntil&&<small>Session can renew until {format(s.renewableUntil)}</small>}
     {!s.current&&<button className="btn alt" disabled={busy} onClick={()=>{setSession(s.id);change('revoke');}}>Revoke session</button>}</div>)}
     {state.activeCount>1&&<button className="btn alt" disabled={busy} onClick={()=>{setSession(null);change('revoke');}}>Sign out all other devices</button>}
   </section>

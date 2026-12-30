@@ -167,9 +167,9 @@ class CustomerRegistrationStart(BaseModel):
 class CustomerRegistrationVerify(BaseModel):
     challenge_id:str=Field(min_length=32,max_length=100)
     code:str=Field(pattern=r"^[0-9]{4,10}$")
-    email:str=Field(max_length=254)
+    email:str|None=Field(default=None,max_length=254)
     name:str=Field(min_length=1,max_length=100)
-    password:str=Field(min_length=8,max_length=128)
+    password:str|None=Field(default=None,min_length=8,max_length=128)
 
 @router.post("/customer-registration/start")
 def customer_registration_start(body:CustomerRegistrationStart,request:Request):
@@ -189,8 +189,11 @@ def customer_registration_start(body:CustomerRegistrationStart,request:Request):
 
 @router.post("/customer-registration/verify",status_code=201)
 def customer_registration_verify(body:CustomerRegistrationVerify,request:Request):
-    from .security import create_user
+    from .security import create_user, PHONE_ONLY_DOMAIN
     from .api import provision
+    if (body.email is None)!=(body.password is None):fail("Provide both email and password, or neither")
+    name=body.name.strip()
+    if not name:fail("Enter your name")
     otp_throttle(request,"otp-verify",20)
     providers.require_otp()
     with transaction(True) as db:
@@ -204,7 +207,12 @@ def customer_registration_verify(body:CustomerRegistrationVerify,request:Request
             fail("Verification already used or expired",409)
         if one(db,"SELECT user_id FROM verified_phones WHERE phone=?",(c["phone"],)):
             fail("Phone cannot be registered. Sign in or recover the account instead.",409)
-        u=create_user(db,body.email,body.name,body.password,"customer")
+        if body.email is None:
+            # Random non-deliverable internal identity; no guessable phone/email mapping.
+            uid=insert(db,"INSERT INTO users(email,name,password,role,created_at,phone_only) VALUES(?,?,?,'customer',?,TRUE)",
+                       (secrets.token_hex(20)+PHONE_ONLY_DOMAIN,name,password_hash(secrets.token_urlsafe(48)),now()))
+            u=one(db,"SELECT * FROM users WHERE id=?",(uid,))
+        else:u=create_user(db,body.email,name,body.password,"customer")
         provision(db,u)
         db.execute("INSERT INTO verified_phones VALUES(?,?,?)",(u["id"],c["phone"],now()))
         db.execute("UPDATE otp_challenges SET user_id=? WHERE id=?",(u["id"],c["id"]))

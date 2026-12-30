@@ -50,6 +50,8 @@
   <key>NSLocationWhenInUseUsageDescription</key>
   <string>SwadConnect uses your location when you set a delivery address, confirm a kitchen pin, or choose to share an active delivery location.</string>
   <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-  <string>Location is used for requested delivery functions while SwadConnect is open. Background location is not enabled.</string>
+  <string>Location is shared during an active delivery only after the rider chooses to enable sharing.</string>
+  <key>UIBackgroundModes</key>
+  <array><string>location</string></array>
 </dict>
 </plist>

@@ -10,6 +10,7 @@ import { STAGES, trackStage } from '../store/selectors';
 import { Icon } from '../components/Icon';
 import { Stars, VegMark, useTick } from '../components/Bits';
 import { PageHeading, SectionHeading, CustomerEmpty } from '../components/CustomerUI';
+import {OrderResolutionDialog} from './AdvancedCustomer';
 import {OrderDocument,OrderCancellation} from './CustomerOperations';
 
 const PAY_LABEL: Record<string, string> = { 'upi-gpay': 'Google Pay UPI', 'upi-phonepe': 'PhonePe UPI', 'upi-paytm': 'Paytm UPI', 'upi-id': 'UPI', card: 'Card', wallet: 'Swad Money', cod: 'Pay on delivery', online: 'Online payment' };
@@ -62,6 +63,7 @@ export default function Track() {
   const [text, setText] = useState('');
   const [cancelOpen,setCancelOpen]=useState(false);
   const [receiptOpen,setReceiptOpen]=useState(false);
+  const [resolutionOpen,setResolutionOpen]=useState(false);
 
   if (!o)
     return (
@@ -219,6 +221,7 @@ export default function Track() {
                   Cancel order
                 </button>
               )}
+              {CONNECTED&&<button className="btn alt" onClick={()=>setResolutionOpen(true)}>Order support & refund requests</button>}
               <Link className="btn alt" to={CONNECTED?"/help?order="+o.id:"/help"}>
                 Report an issue
               </Link>
@@ -226,10 +229,11 @@ export default function Track() {
                 Order summary & payment
               </button>
             </div>
-            {!canCancel && !o.cancelled && !delivered && <p className="m">{CONNECTED?'The kitchen has accepted your order. Contact support if you need help.':'Free cancellation ended after 60 seconds because the kitchen started cooking.'}</p>}
+            {!canCancel && !o.cancelled && !delivered && <p className="m">{CONNECTED?'Use Order support to request review before collection. Cancellation is not guaranteed.':'Free cancellation ended after 60 seconds because the kitchen started cooking.'}</p>}
           </section>
         </div>
       </div>
+      {resolutionOpen&&CONNECTED&&<OrderResolutionDialog orderId={o.id} onClose={()=>setResolutionOpen(false)}/>}
       {receiptOpen&&CONNECTED&&<OrderDocument orderId={o.id} onClose={()=>setReceiptOpen(false)}/>}
       {cancelOpen&&CONNECTED&&<OrderCancellation orderId={o.id} onClose={()=>setCancelOpen(false)}/>}
       {cancelOpen&&!CONNECTED&&<Modal title="Cancel order?" onClose={()=>setCancelOpen(false)} closeLabel="Keep order" actions={<button className="btn bad" disabled={!canCancel} onClick={async()=>{if(!canCancel)return;if(CONNECTED){try{await connected.command('cancelOrder',[o.id]);setCancelOpen(false);}catch{}return;}s.cancelOrder(o.id);setCancelOpen(false);toast(o.payment==='cod'?'Order cancelled':'Order cancelled. Demo refund added to Swad Money.');}}>Confirm cancellation</button>}><p>{canCancel?'Your order will be cancelled.':'The free cancellation window has ended.'}</p></Modal>}

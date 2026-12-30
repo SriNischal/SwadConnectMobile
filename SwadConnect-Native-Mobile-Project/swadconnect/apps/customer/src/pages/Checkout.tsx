@@ -246,6 +246,7 @@ export default function Checkout() {
                 </button>
               ))}
             </div>
+            {CONNECTED&&<p className="m">Contactless instructions do not bypass handover verification. Share the delivery code only when you receive the order.</p>}
           </section>
 
           <section className="card" id="schedule">

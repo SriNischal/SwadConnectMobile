@@ -355,6 +355,7 @@ def refund_payment(payment_id:str,body:Refund,request:Request):
     with transaction(True) as db:
         u=actor(db,request,"admin");p=intent(db,payment_id,lock=True)
         require_mode(p)
+        if one(db,"SELECT 1 FROM customer_partial_refunds WHERE payment_id=? AND status<>'withdrawn'",(p["id"],)):fail("Payment has item refund records; manual reconciliation required",409)
         if not p["gateway_payment_id"] or p["refund_id"] or p["status"] not in ("captured_review","refund_required","completed"):fail("Payment is not eligible for a new refund",409)
         if p["order_id"]:
             o=one(db,"SELECT status FROM orders WHERE id=?",(p["order_id"],))

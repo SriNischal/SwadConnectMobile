@@ -8,6 +8,8 @@ from fastapi import HTTPException, Request
 from .db import now, one, insert, transaction, notify
 
 SESSION_MS = 12 * 60 * 60 * 1000
+CUSTOMER_REFRESH_MS = 7 * 24 * 60 * 60 * 1000
+PHONE_ONLY_DOMAIN = "@phone-account.invalid"
 
 
 def password_hash(password):
@@ -37,6 +39,9 @@ def device_label(request):
     ua=(request.headers.get("User-Agent","")[:512].lower() if request else "")
     return next((label for pattern,label in (("android","Android"),("iphone","iPhone"),("ipad","iPad"),("windows","Windows"),("macintosh","Mac"),("linux","Linux")) if pattern in ua),"Other device")
 
+def public_email(user):
+    return "" if user.get("phone_only") else user["email"]
+
 def session(db, user, request=None, method="password"):
     token = secrets.token_urlsafe(40)
     t=now()
@@ -52,7 +57,16 @@ def session(db, user, request=None, method="password"):
     db.execute("INSERT INTO sessions(digest,user_id,expires,created_at,device,auth_method) VALUES(?,?,?,?,?,?)",
         (token_hash(token),user["id"],t+SESSION_MS,t,label,method))
     event(db,user["id"],"sign_in_"+method)
-    return {"access_token":token,"token_type":"bearer","user":{"id":user["id"],"name":user["name"],"role":user["role"],"email":user["email"]}}
+    result={"access_token":token,"token_type":"bearer","expires_at":t+SESSION_MS,
+            "user":{"id":user["id"],"name":user["name"],"role":user["role"],"email":public_email(user),"phoneOnly":bool(user.get("phone_only"))}}
+    # Opt in only customer sessions. Other roles retain legacy 12-hour tokens,
+    # including active rider tracking capability bindings.
+    if user["role"]=="customer" and request and request.headers.get("X-Swad-Session")=="rotate-v1":
+        refresh=secrets.token_urlsafe(40)
+        rec=one(db,"UPDATE sessions SET refresh_until=? WHERE digest=? RETURNING session_id",(t+CUSTOMER_REFRESH_MS,token_hash(token)))
+        db.execute("INSERT INTO customer_refresh_tokens(digest,session_id,created_at) VALUES(?,?,?)",(token_hash(refresh),rec["session_id"],t))
+        result.update(refresh_token=refresh,refresh_expires_at=t+CUSTOMER_REFRESH_MS)
+    return result
 
 
 def actor(db, request: Request, role=None):
@@ -82,7 +96,7 @@ def create_user(db, email, name, password, role):
         raise HTTPException(422,"Password must have 8–128 characters")
     email=email.strip().lower()
     name=name.strip()
-    if not name or len(name)>100 or "@" not in email or len(email)>254 or "." not in email.split("@")[-1]:
+    if not name or len(name)>100 or email.endswith(PHONE_ONLY_DOMAIN) or "@" not in email or len(email)>254 or "." not in email.split("@")[-1]:
         raise HTTPException(422,"Enter a valid name and email address")
     if one(db,"SELECT id FROM users WHERE lower(email)=?",(email,)):
         raise HTTPException(409,"An account already exists for this email")

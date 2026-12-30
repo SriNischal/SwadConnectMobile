@@ -242,3 +242,10 @@ The latest cumulative payment update adds live-mode safeguards, durable verified
 ## Latest provider integration update (30 December 2026)
 
 See [OTP, push notifications, Google Maps, live delivery tracking and KYC activation](docs/otp-push-maps-kyc-activation.md) for the cumulative migration, provider setup, native build and manual identity review steps. Real provider credentials, operational approval and physical-device validation are required before public launch.
+
+## Advanced mobile reliability
+See [mobile reliability setup and device acceptance checklist](docs/mobile-reliability.md) for native active-delivery background GPS, migration 018 and connection recovery.
+
+## Advanced customer account and order/refund resolution
+
+Phone-only OTP registration, bounded anonymous catalogue browsing, rotating customer sessions, communication preferences and privacy readiness are now connected. Customers can request reviewed cancellation before pickup and submit delivered-item claims; admins separately review and explicitly submit eligible provider partial refunds. Read the [upgrade guide and operational limitations](docs/advanced-account-order-resolution.md) before changing your database or testing payments. The cumulative source includes all four Capacitor projects; build new APKs to preview these updates.

@@ -120,3 +120,61 @@ def test_google_places_country_scope_and_role(fixture,monkeypatch):
     assert call(f,"customer","/maps/place",choose)["location"]["city"]=="Hyderabad"
     parts[0]["shortText"]="US"
     call(f,"customer","/maps/place",choose,422)
+
+def test_native_tracking_capability_lifecycle(fixture):
+    f=fixture;c,u,h,_,_=f;ready_rider(f);oid=job(f)
+    start=f"/rider/location/{oid}/start"
+    a=call(f,"rider",start,{"background":True})
+    assert a["expiresAt"]>db.now()
+    auth={"Authorization":"Bearer "+a["credential"]}
+    p={"order_id":oid,"lat":16.51,"lng":80.645,"accuracy":9,"observed_at":db.now(),"share_id":a["shareId"]}
+    def post(path,body,expected,headers=auth):
+        r=c.post("/api/v1"+path,json=body,headers=headers)
+        assert r.status_code==expected,r.text
+        return r.json()
+    post("/tracking/native/sample",p,401,h["rider"])
+    post("/tracking/native/sample",{**p,"order_id":oid+1},403)
+    post("/tracking/native/sample",{**p,"observed_at":db.now()-180000},422)
+    assert post("/tracking/native/sample",p,200)["accepted"]
+    assert not post("/tracking/native/sample",p,200)["accepted"]
+    assert c.get("/api/v1/rider/view",headers=auth).status_code==401
+    assert call(f,"customer",f"/tracking/{oid}")["location"]
+    b=call(f,"rider",start,{"background":True})
+    post("/tracking/native/sample",p,401)
+    post("/tracking/native/stop",{},401)
+    new={"Authorization":"Bearer "+b["credential"]}
+    pb={**p,"share_id":b["shareId"],"observed_at":db.now()}
+    post("/tracking/native/sample",pb,200,new)
+    post("/tracking/native/stop",{},200,new)
+    assert call(f,"customer",f"/tracking/{oid}")["location"] is None
+    post("/tracking/native/sample",pb,401,new)
+    d=call(f,"rider",start,{"background":True})
+    new={"Authorization":"Bearer "+d["credential"]}
+    post("/tracking/native/sample",{**pb,"share_id":d["shareId"]},200,new)
+    with db.transaction(True) as tx:
+        tx.execute("DELETE FROM sessions WHERE user_id=?",(u["rider"]["id"],))
+    assert call(f,"customer",f"/tracking/{oid}")["location"] is None
+    post("/tracking/native/sample",{**pb,"share_id":d["shareId"]},401,new)
+
+def test_native_location_visibility_on_expiry_reassignment_and_block(fixture):
+    f=fixture;c,u,_,_,_=f;ready_rider(f);oid=job(f)
+    start=f"/rider/location/{oid}/start"
+    def share():
+        data=call(f,"rider",start,{"background":True})
+        headers={"Authorization":"Bearer "+data["credential"]}
+        sample={"order_id":oid,"lat":16.51,"lng":80.645,"accuracy":9,"observed_at":db.now(),"share_id":data["shareId"]}
+        assert c.post("/api/v1/tracking/native/sample",headers=headers,json=sample).status_code==200
+        return headers,sample
+    def hidden(headers,sample):
+        assert call(f,"customer",f"/tracking/{oid}")["location"] is None
+        assert c.post("/api/v1/tracking/native/sample",headers=headers,json=sample).status_code==401
+    h,s=share()
+    with db.transaction(True) as tx:tx.execute("UPDATE rider_tracking_sessions SET expires_at=? WHERE order_id=?",(db.now()-1,oid))
+    hidden(h,s)
+    h,s=share()
+    with db.transaction(True) as tx:tx.execute("UPDATE users SET blocked=1 WHERE id=?",(u["rider"]["id"],))
+    hidden(h,s)
+    with db.transaction(True) as tx:tx.execute("UPDATE users SET blocked=0 WHERE id=?",(u["rider"]["id"],))
+    h,s=share()
+    with db.transaction(True) as tx:tx.execute("UPDATE orders SET rider_id=NULL,rider_stage='' WHERE id=?",(oid,))
+    hidden(h,s)

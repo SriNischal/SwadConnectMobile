@@ -18,6 +18,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(SwadNativePushPlugin.class);
+        registerPlugin(SwadBackgroundTrackingPlugin.class);
         super.onCreate(savedInstanceState);
         applySystemTextSize();
     }

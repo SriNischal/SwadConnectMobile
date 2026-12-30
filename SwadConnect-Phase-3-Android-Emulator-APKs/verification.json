@@ -1,0 +1,34 @@
+[
+  {
+    "role": "admin",
+    "filename": "SwadConnect-admin-emulator-debug.apk",
+    "package": "com.swadconnect.admin",
+    "sha256": "53359dee28abe1949337f17b423725e12736f9529da4a646d4cb906f9223e252",
+    "bytes": 4936010,
+    "verified": "APK signature v2, application ID, emulator endpoint and shared transport bundle"
+  },
+  {
+    "role": "customer",
+    "filename": "SwadConnect-customer-emulator-debug.apk",
+    "package": "com.swadconnect.customer",
+    "sha256": "0847036aee12aa992961b03cb9559ff0f2b08129b8a62517aa58694e78a2a501",
+    "bytes": 7463958,
+    "verified": "APK signature v2, application ID, emulator endpoint and shared transport bundle"
+  },
+  {
+    "role": "partner",
+    "filename": "SwadConnect-partner-emulator-debug.apk",
+    "package": "com.swadconnect.partner",
+    "sha256": "063175d89f6d12f9c8717422fd5923635a024ad5de5d918a4e4a2bff4c105c28",
+    "bytes": 4921107,
+    "verified": "APK signature v2, application ID, emulator endpoint and shared transport bundle"
+  },
+  {
+    "role": "rider",
+    "filename": "SwadConnect-rider-emulator-debug.apk",
+    "package": "com.swadconnect.rider",
+    "sha256": "1631ec4ab616b37e540e6ee798b43120c02bbe9e5a1f81d7b897d000f7b04260",
+    "bytes": 4924529,
+    "verified": "APK signature v2, application ID, emulator endpoint and shared transport bundle"
+  }
+]

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Request, HTTPException, Query, Depends
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field
 from .db import transaction,one,rows,now,load,dump,audit
-from .security import actor,token_hash,verify_password,password_hash,event
+from .security import actor,token_hash,verify_password,password_hash,event,public_email
 from .api import throttle
 from .customer_ops import revoke_sessions
 from . import mfa,field_crypto
@@ -32,10 +32,10 @@ def status(request:Request):
         u=actor(db,request)
         current=token_hash(request.headers["Authorization"][7:])
         # Do not expose session digests (even hashed), user agents, raw addresses or tokens.
-        sessions=rows(db,"SELECT session_id,created_at,expires,device,auth_method,digest FROM sessions WHERE user_id=? AND expires>? ORDER BY created_at DESC LIMIT 100",(u["id"],now()))
-        total=one(db,"SELECT count(*) n FROM sessions WHERE user_id=? AND expires>?",(u["id"],now()))["n"]
+        sessions=rows(db,"SELECT session_id,created_at,expires,refresh_until,device,auth_method,digest FROM sessions WHERE user_id=? AND (expires>? OR refresh_until>?) ORDER BY created_at DESC LIMIT 100",(u["id"],now(),now()))
+        total=one(db,"SELECT count(*) n FROM sessions WHERE user_id=? AND (expires>? OR refresh_until>?)",(u["id"],now(),now()))["n"]
         rec=mfa.factor(db,u["id"]) if u["role"]=="admin" else None
-        return dict(sessions=[dict(id=str(s["session_id"]),createdAt=s["created_at"],expiresAt=s["expires"],device=s["device"],
+        return dict(sessions=[dict(id=str(s["session_id"]),createdAt=s["created_at"],expiresAt=s["expires"],renewableUntil=s["refresh_until"] or None,device=s["device"],
                        method=s["auth_method"],current=s["digest"]==current) for s in sessions],
                     activeCount=total,events=rows(db,"SELECT id,event,at FROM security_events WHERE user_id=? ORDER BY id DESC LIMIT 25",(u["id"],)),
                     mfaEnabled=bool(rec and rec["enabled"]),mfaRequired=u["role"]=="admin" and mfa.required(),
@@ -96,7 +96,7 @@ def profile_export(request:Request):
         u=actor(db,request,"customer")
         uid=u["id"];phone=one(db,"SELECT phone FROM verified_phones WHERE user_id=?",(uid,))
         p=one(db,"SELECT preferences FROM customer_profiles WHERE user_id=?",(uid,))
-        return {"profile":{"name":u["name"],"email":u["email"],"verifiedPhone":phone["phone"] if phone else None},
+        return {"profile":{"name":u["name"],"email":public_email(u),"verifiedPhone":phone["phone"] if phone else None},
                 "addresses":[load(r["data"]) for r in rows(db,"SELECT data FROM addresses WHERE customer_id=? ORDER BY added_seq",(uid,))],
                 "favourites":rows(db,"SELECT restaurant_id,dish_id FROM favourites WHERE customer_id=?",(uid,)),
                 "preferences":load(p["preferences"]) if p else {},
@@ -125,6 +125,7 @@ def process_privacy(request_id:int,body:PrivacyDecision,request:Request):
             fail("Resolve open group orders before processing",409)
         if one(db,"SELECT id FROM payment_intents WHERE customer_id=? AND status NOT IN ('completed','refunded') LIMIT 1",(uid,)):
             fail("Resolve outstanding payment/refund reviews before processing",409)
+        if one(db,"SELECT 1 FROM customer_order_cases c LEFT JOIN customer_partial_refunds r ON r.case_id=c.id WHERE c.customer_id=? AND (c.status='pending' OR r.status IN ('approved','submitting','pending','review','failed')) LIMIT 1",(uid,)):fail("Resolve order cases and partial refunds before processing",409)
         if one(db,"SELECT id FROM tickets WHERE user_id=? AND id<>? AND status='open' LIMIT 1",(uid,rec["ticket_id"])):
             fail("Resolve other open support cases before processing",409)
         # Preserve historical transactional snapshots, reviews and support/financial records.

@@ -59,7 +59,7 @@ def maintenance():
           SELECT d.token FROM push_devices d LEFT JOIN sessions s ON s.digest=d.session_digest
           WHERE s.digest IS NULL OR s.expires<=? LIMIT ?)""",(t,BATCH))
         db.execute("""DELETE FROM sessions WHERE digest IN (
-          SELECT digest FROM sessions WHERE expires<=? ORDER BY expires LIMIT ?)""",(t,BATCH))
+          SELECT digest FROM sessions WHERE expires<=? AND refresh_until<=? ORDER BY expires LIMIT ?)""",(t,t,BATCH))
         db.execute("""DELETE FROM otp_challenges WHERE id IN (
           SELECT id FROM otp_challenges WHERE expires<? ORDER BY expires LIMIT ?)""",(t-86400000,BATCH))
         db.execute("""DELETE FROM security_events WHERE id IN (

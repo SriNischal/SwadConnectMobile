@@ -1,5 +1,5 @@
 import { useEffect,useRef,useState } from 'react';
-import { canUseDeviceLocation,watchDevicePosition,isNativeMobile,onNativeAppState,type ConnectedClient } from '@swad/shared';
+import { canUseDeviceLocation,watchDevicePosition,isNativeMobile,onNativeAppState,canUseBackgroundTracking,prepareBackgroundTracking,startBackgroundTracking,stopBackgroundTracking,backgroundTrackingStatus,type NativeTrackingStatus,type ConnectedClient } from '@swad/shared';
 
 export type Point={lat:number;lng:number};
 type Tracking={orderId:number;status:string;stage:string;location:(Point&{accuracy:number;recordedAt:number})|null;pickup:Point|null;dropoff:Point|null;routeEnabled?:boolean};
@@ -74,6 +74,31 @@ export function LiveOrderTracking({client,orderId,browserKey}:{client:ConnectedC
 }
 export function RiderLocationShare({client,orderId,destination}:{client:ConnectedClient;orderId:number;destination:string}){
  const [sharing,setSharing]=useState(false);const [status,setStatus]=useState('');const [last,setLast]=useState<number|null>(null);
+ const [native,setNative]=useState<NativeTrackingStatus>();const [starting,setStarting]=useState(false);
+ const mounted=useRef(false);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+ useEffect(()=>{
+  if(!canUseBackgroundTracking())return;
+  let active=true;const tick=()=>void backgroundTrackingStatus().then(v=>{if(active)setNative(v);}).catch(()=>{});
+  tick();const t=window.setInterval(tick,1000);return()=>{active=false;clearInterval(t);};
+ },[]);
+ const startNative=async()=>{
+  setStarting(true);setStatus('Requesting permissions…');
+  let session:{shareId:string;credential:string;expiresAt:number}|undefined;
+  try{
+   await prepareBackgroundTracking();
+   if(!mounted.current||!client.signedIn||document.hidden)throw new Error('Return to this screen to start sharing.');
+   session=await client.request<{shareId:string;credential:string;expiresAt:number}>('/rider/location/'+orderId+'/start',{background:true});
+   if(!mounted.current||!client.signedIn||document.hidden)throw new Error('Return to this screen to start sharing.');
+   if(!session?.credential)throw new Error("Background tracking is not enabled on this backend.");
+   await startBackgroundTracking({...session,orderId,endpoint:new URL(client.apiBase,window.location.href).href});
+   if(!mounted.current||!client.signedIn){await stopBackgroundTracking();throw new Error('Sharing stopped because the screen or account changed.');}
+   setStatus('Background sharing requested. Check the device location indicator.');
+  }catch(e){
+   if(session)void client.request('/rider/location/'+orderId+'/stop',{share_id:session.shareId}).catch(()=>{});
+   if(mounted.current)setStatus(e instanceof Error?e.message:'Unable to start background sharing.');
+  }finally{if(mounted.current)setStarting(false);}
+ };
  const inFlight=useRef<Promise<unknown>|null>(null);
  useEffect(()=>{
   if(!sharing||!client.enabled)return;
@@ -95,5 +120,5 @@ export function RiderLocationShare({client,orderId,destination}:{client:Connecte
   }).catch(e=>{if(active){setStatus(e instanceof Error?e.message:'Unable to start sharing');setSharing(false);}});
   return()=>{active=false;document.removeEventListener('visibilitychange',stopSharing);stopNative();stopWatch?.();void start.then(r=>client.request('/rider/location/'+orderId+'/stop',{share_id:r.shareId})).catch(()=>{});};
  },[sharing,client,orderId]);
- return <section className="sc-feature-panel" style={{marginBottom:'var(--space)'}}><div className="head"><h2>Location sharing</h2><span className="tag">{sharing?'On':'Off'}</span></div><p className="m">Share your location only while completing this delivery. Keep this screen open; sharing stops when the app goes into the background. Stale positions expire automatically. Stop sharing whenever needed.</p><div className="sc-feature-actions"><button className="btn alt" onClick={()=>{setSharing(v=>!v);setStatus(sharing?'Location sharing stopped.':'Requesting location permission…');}}>{sharing?'Stop sharing':'Share live location'}</button>{destination&&<a className="btn alt" href={'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(destination)} target="_blank" rel="noreferrer">Open navigation</a>}</div>{status&&<p role="status">{status}</p>}{sharing&&last&&<small>Last sent at {new Date(last).toLocaleTimeString()}</small>}</section>;
+ return <section className="sc-feature-panel" style={{marginBottom:'var(--space)'}}><div className="head"><h2>Location sharing</h2><span className="tag">{native?.active&&native.orderId===orderId?'Background':sharing?'On':'Off'}</span></div><p className="m">Share your location only while completing this delivery. Foreground sharing stops when you leave this screen. On supported mobile builds you can explicitly enable background sharing during this delivery; the device will display an active location indicator. Stop sharing whenever needed. Stale GPS fixes expire automatically.</p><div className="sc-feature-actions"><button className="btn alt" disabled={starting||!!native?.active} onClick={()=>{setSharing(v=>!v);setStatus(sharing?'Location sharing stopped.':'Requesting location permission…');}}>{sharing?'Stop sharing':'Share while open'}</button>{canUseBackgroundTracking()&&<button className="btn alt" disabled={starting||sharing} onClick={()=>{if(native?.active)void stopBackgroundTracking().then(()=>setStatus('Background sharing stopped.')).catch(()=>setStatus('Stop sharing from the device notification or settings.'));else void startNative();}}>{starting?'Starting…':native?.active?'Stop background sharing':'Share in background'}</button>}{destination&&<a className="btn alt" href={'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(destination)} target="_blank" rel="noreferrer">Open navigation</a>}</div>{status&&<p role="status">{status}</p>}{sharing&&last&&<small>Last sent at {new Date(last).toLocaleTimeString()}</small>}</section>;
 }

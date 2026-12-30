@@ -1,3 +1,5 @@
+import { isNativeMobile,onNativeResume,stopBackgroundTracking } from '../native';
+
 /** Role-scoped transport. API is authoritative; no mutation is silently replayed. */
 export type ConnectedRole = 'admin'|'partner'|'rider'|'customer';
 export type ServerState = Record<string, unknown>;
@@ -6,9 +8,13 @@ export class ConnectedRequestError extends Error {
     super(message);this.name='ConnectedRequestError';
   }
 }
+export type SessionResponse={access_token:string;refresh_token?:string;expires_at?:number;refresh_expires_at?:number};
 type Result = {state:ServerState|null;result:unknown;restaurantId?:number|null};
 export class ConnectedClient {
   private tokenKey:string;
+  private refreshToken?:string;
+  private accessExpires=0;
+  private refreshingToken?:Promise<void>;
   private selection:number|undefined;
   private generation=0;
   private mutation=0;
@@ -35,14 +41,24 @@ export class ConnectedClient {
   get realtimeConnected(){return this.live;}
   subscribeEvents(listener:(event:string)=>void){this.listeners.add(listener);return ()=>{this.listeners.delete(listener);};}
   private dispatch(event:string){for(const listener of this.listeners)listener(event);}
-  startRealtime(){this.realtimeRunning=true;this.openSocket();return ()=>{this.realtimeRunning=false;this.closeSocket();};}
+  startRealtime(){
+    this.realtimeRunning=true;
+    const offline=()=>{this.closeSocket();this.dispatch('connection_offline');};
+    const resume=()=>{if(navigator.onLine===false)return;this.closeSocket();this.reconnectDelay=1000;this.openSocket();this.dispatch('connection_resume');};
+    const visible=()=>{if(document.visibilityState==='visible')resume();};
+    window.addEventListener('offline',offline);window.addEventListener('online',resume);
+    document.addEventListener('visibilitychange',visible);
+    const stopNative=isNativeMobile()?onNativeResume(resume):()=>{};
+    this.openSocket();
+    return ()=>{this.realtimeRunning=false;this.closeSocket();window.removeEventListener('offline',offline);window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',visible);stopNative();};
+  }
   private closeSocket(){
     if(this.reconnectTimer!==undefined)window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer=undefined;this.live=false;
     const ws=this.socket;this.socket=undefined;if(ws)ws.close();
   }
   private openSocket(){
-    if(!this.realtimeRunning||!this.signedIn||this.socket||this.reconnectTimer!==undefined)return;
+    if(navigator.onLine===false||!this.realtimeRunning||!this.signedIn||this.socket||this.reconnectTimer!==undefined)return;
     if(typeof WebSocket==='undefined')return;
     const token=sessionStorage.getItem(this.tokenKey);
     let url:URL;
@@ -93,13 +109,48 @@ export class ConnectedClient {
   setHandlers(apply:(s:ServerState,initial:boolean)=>void,reset:()=>void,report:(message:string,error:boolean)=>void,authChanged:()=>void) {
     this.applying=apply;this.logoutLocal=reset;this.report=report;this.authChanged=authChanged;
   }
+  private async renewIfNeeded(){
+    if(!this.refreshToken||!this.accessExpires||Date.now()+120000<this.accessExpires)return;
+    if(this.refreshingToken)return this.refreshingToken;
+    const generation=this.generation,secret=this.refreshToken;
+    const job=(async()=>{
+      try{
+        const r=await this.request<SessionResponse>('/auth/customer-session/refresh',{refresh_token:secret});
+        if(generation!==this.generation)return;
+        if(!r.refresh_token||!r.expires_at||!r.access_token)throw new Error('Session renewal unavailable');
+        this.refreshToken=r.refresh_token;this.accessExpires=r.expires_at;
+        this.closeSocket();sessionStorage.setItem(this.tokenKey,r.access_token);this.openSocket();
+      }catch(e){
+        if(generation===this.generation)this.clear();
+        // Never retry a rotation if its result is unknown.
+        throw e;
+      }
+    })();
+    this.refreshingToken=job;
+    try{await job;}finally{if(this.refreshingToken===job)this.refreshingToken=undefined;}
+  }
   async request<T>(path:string,body?:unknown,signal?:AbortSignal):Promise<T>{
+    if(navigator.onLine===false)throw new ConnectedRequestError('Offline — request was not sent. Reconnect and refresh before continuing.',0,null);
+    if(!path.startsWith('/auth/'))await this.renewIfNeeded();
     const token=sessionStorage.getItem(this.tokenKey);
     const headers:Record<string,string>={Accept:'application/json'};
     if(token)headers.Authorization='Bearer '+token;
+    if(this.role==='customer'&&path.startsWith('/auth/'))headers['X-Swad-Session']='rotate-v1';
     if(body!==undefined)headers['Content-Type']='application/json';
-    const r=await fetch(this.base+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',signal});
-    const data=await r.json().catch(()=>null);
+    if(!Boolean(navigator.onLine))throw new ConnectedRequestError('Offline — request was not sent. Reconnect and refresh before continuing.',0,null);
+    // Timeout or connection failure after a POST may mean the server already committed it.
+    const controller=new AbortController();
+    const cancel=()=>controller.abort();
+    if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
+    let r:Response,data:any;
+    const timer=window.setTimeout(cancel,30000);
+    try{
+      r=await fetch(this.base+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',signal:controller.signal,redirect:'error'});
+      data=await r.json().catch(e=>{if(controller.signal.aborted)throw e;return null;});
+    }catch(e){
+      if(signal?.aborted)throw e;
+      throw new ConnectedRequestError(body===undefined?'Connection interrupted. Reconnect and retry.':'Connection interrupted — result unknown. Refresh and check before submitting again.',0,null);
+    }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
     if(!r.ok){
       if(r.status===401&&token&&token===sessionStorage.getItem(this.tokenKey)&&!path.startsWith('/auth/login')&&!path.startsWith('/auth/register'))this.clear();
       const detail=data?.detail;
@@ -114,25 +165,28 @@ export class ConnectedClient {
     this.initial=false;
   }
   async authenticate(form:{email:string;password:string;name?:string;restaurant_name?:string;totp_code?:string},register:boolean){
-    const data=await this.request<{access_token:string}>('/auth/'+(register?'register':'login'),{...form,role:this.role});
-    await this.acceptSession(data.access_token);
+    const data=await this.request<SessionResponse>('/auth/'+(register?'register':'login'),{...form,role:this.role});
+    await this.acceptSession(data.access_token,data);
   }
-  async acceptSession(token:string){
+  async acceptSession(token:string,details?:Partial<SessionResponse>){
     this.clear(false);
+    this.refreshToken=details?.refresh_token;this.accessExpires=details?.expires_at??0;
     sessionStorage.setItem(this.tokenKey,token);
     this.authChanged();
     this.openSocket();
     await this.refresh(true);
   }
   clear(notify=true){
-    this.closeSocket();this.reconnectDelay=1000;
+    if(this.role==='rider')void stopBackgroundTracking().catch(()=>{});
+    this.closeSocket();this.reconnectDelay=1000;this.refreshToken=undefined;this.accessExpires=0;this.refreshingToken=undefined;
     this.generation++;this.refreshTicket++;this.refreshing=false;this.initial=true;this.selection=undefined;sessionStorage.removeItem(this.tokenKey);sessionStorage.removeItem("swad_push_"+this.role);if(this.role==="customer")sessionStorage.removeItem("swad_checkout_retry");
     this.logoutLocal();if(notify)this.authChanged();
   }
   async signOut(){
-    try{if(this.signedIn)await this.request('/auth/logout',{});}
-    catch{/* Local access is cleared even if server is unreachable. */}
-    finally{this.clear();}
+    // Start revocation with the current credential, but clear local access immediately.
+    const revoke=this.refreshToken?this.request('/auth/customer-session/revoke',{refresh_token:this.refreshToken}).catch(()=>{}):this.signedIn?this.request('/auth/logout',{}).catch(()=>{}):Promise.resolve();
+    this.clear();
+    await revoke;
   }
   async refresh(force=false,useSavedLocation=false){
     if(!this.signedIn||(!force&&(this.busy||this.refreshing)))return;

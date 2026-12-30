@@ -8,7 +8,7 @@ from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field
 from .domain import *
 from .actions import *
-from .security import actor, session, verify_password, token_hash, create_user, event
+from .security import actor, session, verify_password, token_hash, create_user, event, public_email
 from . import mfa
 from .rate_limit import allow
 import hashlib
@@ -85,7 +85,7 @@ def login(body:Login,request:Request):
         u=one(db,"SELECT * FROM users WHERE lower(email)=?",(email,))
         # Do equivalent password work for a missing account; no account-specific response.
         valid=verify_password(body.password,u["password"] if u else "00"*16+":"+"00"*64)
-        if not u or u["blocked"] or u["role"]!=body.role or not valid:
+        if not u or u["blocked"] or u["role"]!=body.role or u.get("phone_only") or not valid:
             if u and u["role"]==body.role: event(db,u["id"],"sign_in_failed")
         elif mfa.protected(db,u):
             rec=mfa.factor(db,u["id"])
@@ -105,7 +105,7 @@ def login(body:Login,request:Request):
 def me(request:Request):
     with transaction() as db:
         u=actor(db,request)
-        return dict(id=u["id"],name=u["name"],email=u["email"],role=u["role"])
+        return dict(id=u["id"],name=u["name"],email=public_email(u),role=u["role"],phoneOnly=bool(u.get("phone_only")))
 
 
 @router.post("/auth/logout",tags=["Authentication"],dependencies=[bearer])

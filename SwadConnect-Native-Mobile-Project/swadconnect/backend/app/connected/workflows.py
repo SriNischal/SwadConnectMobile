@@ -146,7 +146,7 @@ def result_for(db,u,role,module,rid,v):
             t=datetime.fromisoformat(v["date"]+"T"+v["time"]).replace(tzinfo=IST)
             if t<=datetime.now(IST):
                 roles={"Customers":"customer","Restaurant partners":"partner","Riders":"rider"}
-                users=rows(db,"SELECT id FROM users WHERE blocked=0"+(" AND role=?" if v["audience"]!="All users" else ""),(roles[v["audience"]],) if v["audience"]!="All users" else ())
+                users=rows(db,"SELECT id FROM users WHERE blocked=0 AND (role<>'customer' OR EXISTS(SELECT 1 FROM feature_preferences f WHERE f.user_id=users.id AND f.scope='0' AND f.module='notifications' AND f.data::jsonb->>'promo'='true'))"+(" AND role=?" if v["audience"]!="All users" else "")+" ORDER BY id LIMIT 1001",(roles[v["audience"]],) if v["audience"]!="All users" else ())
                 if len(users)>1000:fail("Large campaigns require a background delivery service",409)
                 if not v["body"].strip():fail("Enter a notification message")
                 for x in users:notify(db,x["id"],v["heading"],v["body"],push=False)

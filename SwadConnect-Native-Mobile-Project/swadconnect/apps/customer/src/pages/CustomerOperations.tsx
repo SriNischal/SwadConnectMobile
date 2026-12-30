@@ -5,6 +5,7 @@ import {inr} from '@swad/shared';
 import {connected} from '../services/connected';
 import type {Bill,CustomerOrder} from '../types';
 import {PageHeading,SectionHeading} from '../components/CustomerUI';
+import {AccountPreferences,OrderResolutionDialog} from './AdvancedCustomer';
 import {Icon} from '../components/Icon';
 
 const ROOT='/customer/operations';
@@ -15,9 +16,9 @@ const makeKey=()=>typeof crypto.randomUUID==='function'?crypto.randomUUID():Arra
 const date=(t:number)=>new Date(t).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'});
 type Ticket={id:number;orderId:number|null;topic:string;message:string;createdAt:number;status:string;reply:string};
 type Payment={status:string;refundStatus:string|null;amountPaise:number;updatedAt:number};
-type Document={orderId:number;restaurantName:string;placedAt:number;deliveredAt:number|null;status:string;reason:string;items:{name:string;quantity:number;unitPrice:number;options:string[]}[];bill:Bill;paymentMethod:string;payment:Payment|null};
+type Document={orderId:number;restaurantName:string;placedAt:number;deliveredAt:number|null;status:string;reason:string;items:{name:string;quantity:number;unitPrice:number;options:string[]}[];bill:Bill;paymentMethod:string;payment:Payment|null;partialRefunds?:{processedPaise:number;pendingPaise:number}};
 type PrivacyRequest={id:number;ticketId:number;status:'pending'|'withdrawn';createdAt:number;ticketStatus:string;reply:string;withdrawnAt:number|null};
-type SecurityState={email:string;name:string;verifiedPhone:string|null;activeSessions:number;deletionRequest:PrivacyRequest|null};
+type SecurityState={email:string;phoneOnly?:boolean;name:string;verifiedPhone:string|null;activeSessions:number;deletionRequest:PrivacyRequest|null};
 
 function useRecord<T>(path:string){
  const [record,setRecord]=useState<T|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true);
@@ -44,7 +45,7 @@ function amountRows(d:Document):[string,number][] {
  const b=d.bill;return [['Food subtotal',b.items],['Delivery',b.deliveryWaived?0:b.delivery],['Platform fee',b.platform],['Packaging',b.packaging],['Taxes',b.gst],['Discount',-b.discount],['Tip',b.tip],['Donation',b.donation],['Order total',b.total]];
 }
 function receiptText(d:Document){
- return ['SwadConnect · Order summary (not a tax invoice)',`Order #${d.orderId} · ${d.restaurantName}`,date(d.placedAt),'Order status: '+d.status,'Payment: '+paymentLabel(d),'',
+ return ['SwadConnect · Order summary (not a tax invoice)',`Order #${d.orderId} · ${d.restaurantName}`,date(d.placedAt),'Order status: '+d.status,'Payment: '+paymentLabel(d),...(d.partialRefunds?.processedPaise?['Provider processed item refunds: '+inr(d.partialRefunds.processedPaise/100)]:[]),'',
  ...d.items.map(l=>`${l.quantity} × ${l.name}${l.options.length?' ('+l.options.join(', ')+')':''}: ${inr(l.unitPrice*l.quantity)}`),'',
  ...amountRows(d).map(([label,amount])=>label+': '+inr(amount))].join('\n');
 }
@@ -59,7 +60,7 @@ export function OrderDocument({orderId,onClose}:{orderId:number;onClose:()=>void
   <LoadState loading={loading} error={error} retry={()=>void refresh()}/>
   {d&&<div className="customer-op-stack">
     <div><strong>{d.restaurantName}</strong><p className="m">{date(d.placedAt)} · {d.status}</p>{d.deliveredAt&&<p className="m">Delivered {date(d.deliveredAt)}</p>}</div>
-    <div className="customer-op-block"><b>Payment &amp; refund status</b><p>{paymentLabel(d)}</p>{d.payment&&<p className="m">Last payment update {date(d.payment.updatedAt)}</p>}{d.reason&&<p className="m">Cancellation reason: {d.reason}</p>}<Link to={'/help?order='+orderId+'&topic='+encodeURIComponent('Payment or refund')} onClick={onClose}>Get payment help</Link></div>
+    <div className="customer-op-block"><b>Payment &amp; refund status</b><p>{paymentLabel(d)}</p>{!!d.partialRefunds?.processedPaise&&<p>Provider-processed item refunds: {inr(d.partialRefunds.processedPaise/100)}</p>}{!!d.partialRefunds?.pendingPaise&&<p>Item refund amounts under review or processing: {inr(d.partialRefunds.pendingPaise/100)}</p>}{d.payment&&<p className="m">Last payment update {date(d.payment.updatedAt)}</p>}{d.reason&&<p className="m">Cancellation reason: {d.reason}</p>}<Link to={'/help?order='+orderId+'&topic='+encodeURIComponent('Payment or refund')} onClick={onClose}>Get payment help</Link></div>
     <div>{d.items.map((l,i)=><div className="billrow" key={i}><span>{l.quantity} × {l.name}{l.options.length>0&&<small className="m"> · {l.options.join(', ')}</small>}</span><b>{inr(l.unitPrice*l.quantity)}</b></div>)}</div>
     <div>{amountRows(d).map(([name,value])=><div className={'billrow'+(name==='Order total'?' total':'')} key={name}><span>{name}</span><span>{inr(value)}</span></div>)}</div>
     <p className="m">This document is an order summary, not a GST tax invoice or proof of a bank refund.</p>
@@ -124,9 +125,11 @@ export function CustomerSupport(){
 export function CustomerReceipts({refunds=false}:{refunds?:boolean}){
  const orders=useServerPage<CustomerOrder>(connected,'/customer/orders/page',{limit:15});
  const [selected,setSelected]=useState<number|null>(null);
+ const [resolution,setResolution]=useState<number|null>(null);
  return <section className="sc-feature-panel"><h2>{refunds?'Order and refund status':'Order summaries'}</h2><p className="m">{refunds?'Check provider-reported payment and refund status for an order. A refund is not promised until confirmed.':'View or download a summary of the originally recorded order totals.'}</p>
- {orders.items.map(o=><article className="customer-op-block" key={o.id}><div className="head"><strong>{o.restaurantName} · #{o.id}</strong><span>{inr(o.bill.total)}</span></div><p className="m">{date(o.placedAt)} · {o.serverStatus??'Order'}</p><button className="btn alt sm" onClick={()=>setSelected(o.id)}>{refunds?'Payment & refund status':'View summary'}</button>{refunds&&<Link className="btn alt sm" to={'/help?order='+o.id+'&topic='+encodeURIComponent('Payment or refund')}> Get help</Link>}</article>)}
+ {orders.items.map(o=><article className="customer-op-block" key={o.id}><div className="head"><strong>{o.restaurantName} · #{o.id}</strong><span>{inr(o.bill.total)}</span></div><p className="m">{date(o.placedAt)} · {o.serverStatus??'Order'}</p><button className="btn alt sm" onClick={()=>setSelected(o.id)}>{refunds?'Payment & refund status':'View summary'}</button>{refunds&&<button className="btn alt sm" onClick={()=>setResolution(o.id)}>Item claims &amp; refunds</button>}{refunds&&<Link className="btn alt sm" to={'/help?order='+o.id+'&topic='+encodeURIComponent('Payment or refund')}> Get help</Link>}</article>)}
  <ServerPageControls page={orders.controls} count={orders.items.length} noun="orders"/>
+ {resolution!==null&&<OrderResolutionDialog orderId={resolution} onClose={()=>setResolution(null)}/>}
  {selected!==null&&<OrderDocument key={selected} orderId={selected} onClose={()=>setSelected(null)}/>}
  </section>;
 }
@@ -151,11 +154,12 @@ export function CustomerSecurity(){
  <LoadState loading={loading} error={error} retry={()=>void refresh()}/>
  {message&&<p role="status" className="support-status">{message}</p>}
  {a&&<>
- <section className="sc-feature-panel"><h2>Sign-in &amp; security</h2><p>{a.email}</p><p className="m">Verified mobile: {a.verifiedPhone??'Not verified'}</p><div className="seg"><button className="btn alt" onClick={()=>setPhone(true)}>Verify mobile</button><button className="btn alt" onClick={()=>open('password')}>Change password</button></div><p>{a.activeSessions} active session{a.activeSessions===1?'':'s'}</p><button className="btn alt" onClick={()=>open('sessions')}>Sign out other sessions</button></section>
+ <section className="sc-feature-panel"><h2>Sign-in &amp; security</h2><p>{a.phoneOnly?'Mobile-only account':a.email}</p>{a.phoneOnly&&<p className="m">Sign in using OTP. To set a security password for sensitive account actions, sign out and use Forgot password with your verified mobile.</p>}<p className="m">Verified mobile: {a.verifiedPhone??'Not verified'}</p><div className="seg"><button className="btn alt" onClick={()=>setPhone(true)}>Verify mobile</button><button className="btn alt" onClick={()=>open('password')}>Change password</button></div><p>{a.activeSessions} active session{a.activeSessions===1?'':'s'}</p><button className="btn alt" onClick={()=>open('sessions')}>Sign out other sessions</button></section>
  <section className="sc-feature-panel"><h2>Account deletion</h2><p className="m">Request account and personal data deletion. Support must review active orders, payments and required record retention. Submitting a request does not immediately delete your account.</p>
  {request&&<div className="customer-op-block"><b>Request #{request.id} · {request.status==='pending'?'Awaiting privacy review':'Withdrawn'}</b><p className="m">Support ticket #{request.ticketId} · {date(request.createdAt)}</p>{request.reply&&<p className="customer-op-message">{request.reply}</p>}<Link to="/help">View support response</Link></div>}
  {request?.status==='pending'?<button className="btn alt" disabled={request.ticketStatus!=='open'} onClick={()=>open('withdraw')}>Withdraw request</button>:<button className="btn bad" onClick={()=>open('deletion')}>Request account deletion</button>}</section>
  </>}
+ {a&&<AccountPreferences/>}
  {phone&&<Modal title="Verify your mobile" onClose={()=>{setPhone(false);void refresh();}} closeLabel="Close"><PhoneVerification client={connected} purpose="enroll" onDone={()=>{setPhone(false);void refresh();}}/></Modal>}
  {action&&<Modal title={action==='password'?'Change password':action==='sessions'?'Sign out other sessions':action==='deletion'?'Request account deletion':'Withdraw deletion request'} onClose={()=>{if(!busy)setAction(null);}} closeLabel="Cancel">
  <form className="customer-op-stack" onSubmit={e=>{e.preventDefault();void apply();}}>

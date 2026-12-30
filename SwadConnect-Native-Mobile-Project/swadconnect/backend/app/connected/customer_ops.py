@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from .db import transaction, one, rows, insert, now, load, audit, notify
 from .domain import order_by_id, event, quote_dishes, open_restaurant
 from .validation import fail, text, rupees
-from .security import actor, verify_password, password_hash, token_hash
+from .security import actor, verify_password, password_hash, token_hash, public_email
 from .api import throttle
 from .pagination import decode, page_result, MAX_BIGINT
 
@@ -44,7 +44,10 @@ def public_ticket(t):
 def order_document(db, o):
     p = load(o["payload"])
     payment = one(db, "SELECT status,refund_status,amount,updated_at FROM payment_intents WHERE order_id=? AND customer_id=?",(o["id"],o["customer_id"]))
-    return dict(orderId=o["id"], restaurantName=p["restaurantName"], placedAt=o["created_at"],
+    partials=one(db,"""SELECT coalesce(sum(r.amount_paise) FILTER (WHERE r.status='processed'),0) processed,
+        coalesce(sum(r.amount_paise) FILTER (WHERE r.status IN ('approved','submitting','pending','review')),0) pending
+        FROM customer_partial_refunds r JOIN customer_order_cases c ON c.id=r.case_id WHERE c.order_id=?""",(o["id"],))
+    return dict(partialRefunds=dict(processedPaise=partials["processed"],pendingPaise=partials["pending"]),orderId=o["id"], restaurantName=p["restaurantName"], placedAt=o["created_at"],
                 deliveredAt=o["delivered_at"] or None, status=o["status"], reason=o["reason"] or "",
                 items=[dict(name=l["name"], quantity=l["qty"], unitPrice=l["unit"], options=l.get("options",[])) for l in p["lines"]],
                 bill=p["bill"], paymentMethod=p["payment"],
@@ -141,8 +144,8 @@ def account(request: Request):
     with transaction() as db:
         u=actor(db,request,"customer")
         phone=one(db,"SELECT phone FROM verified_phones WHERE user_id=?",(u["id"],))
-        count=one(db,"SELECT count(*) AS n FROM sessions WHERE user_id=? AND expires>?",(u["id"],now()))["n"]
-        return dict(email=u["email"],name=u["name"],verifiedPhone="••••"+phone["phone"][-4:] if phone else None,
+        count=one(db,"SELECT count(*) AS n FROM sessions WHERE user_id=? AND (expires>? OR refresh_until>?)",(u["id"],now(),now()))["n"]
+        return dict(email=public_email(u),phoneOnly=bool(u.get("phone_only")),name=u["name"],verifiedPhone="••••"+phone["phone"][-4:] if phone else None,
                     activeSessions=count,deletionRequest=privacy_record(db,u["id"]))
 
 def authenticate_password(u,password):
