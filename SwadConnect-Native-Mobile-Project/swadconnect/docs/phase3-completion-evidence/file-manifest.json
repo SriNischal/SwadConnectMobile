@@ -1,0 +1,40 @@
+{
+  "baseline": "SwadConnect-Phase-2-Production-Infrastructure-Project.zip",
+  "modified": [
+    "README.md",
+    "apps/admin/src/index.css",
+    "apps/admin/src/pages/AdminOperations.tsx",
+    "apps/admin/src/pages/PlatformTools.tsx",
+    "apps/admin/src/pages/Support.tsx",
+    "apps/admin/src/types.ts",
+    "apps/partner/src/pages/Offers.tsx",
+    "apps/rider/src/components/DeliveryCard.tsx",
+    "apps/rider/src/pages/Home.tsx",
+    "apps/rider/src/types.ts",
+    "backend/app/connected/actions.py",
+    "backend/app/connected/domain.py",
+    "backend/app/connected/rider_ops.py",
+    "backend/app/connected/task_worker.py",
+    "backend/app/connected/tracking.py",
+    "backend/app/connected/views.py",
+    "backend/app/main.py",
+    "docs/phase3-business-workflows.md"
+  ],
+  "added": [
+    "apps/admin/src/components/AutomaticDispatch.tsx",
+    "apps/partner/src/components/PromotionPerformance.tsx",
+    "apps/rider/src/components/DispatchAvailability.tsx",
+    "backend/app/connected/dispatch.py",
+    "backend/app/connected/migrations/014_phase3_dispatch.sql",
+    "backend/app/connected/migrations/015_phase3_support.sql",
+    "backend/app/connected/promotion_analytics.py",
+    "backend/app/connected/support_triage.py",
+    "backend/tests/test_phase3_completion.py",
+    "docs/phase3-completion-evidence/file-manifest.json",
+    "docs/phase3-completion-evidence/validation.json",
+    "docs/phase3-completion-implementation-report.md",
+    "docs/phase3-completion.md"
+  ],
+  "baseline_files": 825,
+  "package_files": 838
+}

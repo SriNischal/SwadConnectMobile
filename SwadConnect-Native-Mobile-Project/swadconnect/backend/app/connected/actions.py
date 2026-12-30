@@ -19,6 +19,9 @@ def partner_action(db,u,r,action,a):
     elif action=="setAccepting":
         value=flag(a[0])
         if value and r["status"]!="approved":fail("Admin must approve the restaurant first",409)
+        if value:
+            from .partner_ops import enforce_document_review
+            enforce_document_review(db,r)
         db.execute("UPDATE restaurants SET accepting=? WHERE id=?",(int(value),rid))
     elif action=="toggleAuto": db.execute("UPDATE restaurants SET auto_accept=1-auto_accept WHERE id=?",(rid,))
     elif action=="setReopen": db.execute("UPDATE restaurants SET reopen=? WHERE id=?",(text(a[0],100),rid))
@@ -148,29 +151,44 @@ def rider_action(db,u,action,a):
     elif action=="toggleOnline":
         if not r["online"]:
             if r["kyc"]!="verified" or not p.get("city"):fail("Admin verification and a city are required",409)
+            from .kyc import require_approved
+            require_approved(db,r)
             from .rider_ops import start_session
             started=now()
             db.execute("UPDATE rider_profiles SET online=1,since=? WHERE user_id=?",(started,uid))
             start_session(db,r,started)
+            db.execute("DELETE FROM dispatch_positions WHERE rider_id=?",(uid,))
         else:
             if active or one(db,"SELECT id FROM orders WHERE rider_id=? AND status NOT IN ('cancelled','rejected','delivered')",(uid,)):fail("Finish or decline your current assignment first",409)
             from .rider_ops import end_session
             ended=now()
             db.execute("UPDATE rider_profiles SET online=0,mins=mins+? WHERE user_id=?",(max(0,(ended-r["since"])/60000),uid))
             end_session(db,r,ended)
+            db.execute("DELETE FROM dispatch_positions WHERE rider_id=?",(uid,))
     elif action in ("accept","reject"):
         o=one(db,"SELECT * FROM orders WHERE id=?",(identifier(a[0]),))
         if not o or o["status"] not in ("accepted","ready") or o["rider_id"] not in (None,uid) or o["rider_stage"] not in ("","req") or not same(p["city"],load(o["payload"])["restaurantCity"]):
             fail("Delivery request is no longer available",409)
         if r["kyc"]!="verified" or not r["online"]:fail("Go online as a verified rider first",409)
+        if action=="accept":
+            from .kyc import require_approved
+            require_approved(db,r)
+        from .dispatch import resolve_offer
+        if o.get("dispatch_expires_at") is not None and o["dispatch_expires_at"]<=now():fail("This automatic offer has expired. Refresh delivery requests.",409)
+        if o.get("dispatch_expires_at") is not None and not one(db,"SELECT 1 FROM dispatch_offers d JOIN dispatch_policies p USING(city_key) WHERE d.order_id=? AND d.status='offered' AND p.enabled",(o["id"],)):fail("This automatic offer is no longer active",409)
+        if o["rider_id"] is None and one(db,"SELECT 1 FROM dispatch_offers WHERE order_id=? AND rider_id=? AND status IN ('expired','declined','superseded')",(o["id"],uid)):fail("Your previous offer ended. Wait for a different request or manual assignment.",409)
         if action=="reject":
             rejected=db.execute("INSERT INTO delivery_rejections VALUES(?,?) ON CONFLICT DO NOTHING",(o["id"],uid)).rowcount
-            if o["rider_id"]==uid:db.execute("UPDATE orders SET rider_id=NULL,rider_stage='' WHERE id=?",(o["id"],))
+            if o["rider_id"]==uid:
+                resolve_offer(db,o,"declined")
+                db.execute("UPDATE orders SET rider_id=NULL,rider_stage='',dispatch_next_at=0 WHERE id=?",(o["id"],))
             if rejected:db.execute("UPDATE rider_profiles SET rejected=rejected+1 WHERE user_id=?",(uid,))
         else:
             if active or one(db,"SELECT id FROM orders WHERE rider_id=? AND id<>? AND status NOT IN ('delivered','cancelled','rejected')",(uid,o["id"])):fail("Finish your current delivery first",409)
             if one(db,"SELECT 1 FROM delivery_rejections WHERE order_id=? AND rider_id=?",(o["id"],uid)): fail("You already rejected this request",409)
+            resolve_offer(db,o,"accepted")
             db.execute("UPDATE orders SET rider_id=?,rider_stage='toRest' WHERE id=?",(uid,o["id"]))
+            db.execute("DELETE FROM dispatch_positions WHERE rider_id=?",(uid,))
             notify(db,o["customer_id"],"Rider assigned",f"{u['name']} is assigned to order #{o['id']}",preference=("notifications","orders"))
             notify(db,u["id"],"Delivery assigned",f"Order #{o['id']} is assigned to you.",preference=("alerts","requests"))
     elif action=="step":
@@ -243,6 +261,7 @@ def admin_action(db,u,action,a):
             from .rider_ops import end_session
             ended=now()
             end_session(db,r,ended)
+            db.execute("DELETE FROM dispatch_positions WHERE rider_id=?",(r["user_id"],))
             db.execute("UPDATE rider_profiles SET kyc='suspended',mins=mins+CASE WHEN online=1 THEN greatest(0,(?-since)/60000) ELSE 0 END,online=0 WHERE user_id=?",(ended,r["user_id"]))
         else:
             if one(db,"SELECT 1 FROM cash_deposits WHERE rider_id=? AND status='pending'",(r["user_id"],)):fail("Review the rider's pending receipt in Cash reconciliation first",409)
@@ -265,8 +284,12 @@ def admin_action(db,u,action,a):
         if o["status"] not in ("accepted","ready") or o["rider_stage"] not in ("","req"):fail("Assignment is only allowed before pickup",409)
         r=one(db,"SELECT * FROM rider_profiles WHERE user_id=?",(identifier(a[1]),))
         if not r or r["kyc"]!="verified" or not r["online"] or not same(load(r["profile"])["city"],load(o["payload"])["restaurantCity"]):fail("Select an online verified rider in the same city",409)
+        from .kyc import require_approved
+        require_approved(db,r)
         if one(db,"SELECT id FROM orders WHERE rider_id=? AND id<>? AND status NOT IN ('delivered','rejected','cancelled')",(r["user_id"],o["id"])):fail("Rider already has a delivery",409)
         if one(db,"SELECT 1 FROM rider_release_requests WHERE order_id=? AND rider_id=? AND status='approved'",(o["id"],r["user_id"])):fail("Select a different rider; this rider was released from the order",409)
+        from .dispatch import resolve_offer
+        resolve_offer(db,o,"superseded")
         db.execute("DELETE FROM delivery_rejections WHERE order_id=? AND rider_id=?",(o["id"],r["user_id"]))
         db.execute("UPDATE orders SET rider_id=?,rider_stage='req' WHERE id=?",(r["user_id"],o["id"]))
     elif action in ("replyTicket","resolveTicket"):

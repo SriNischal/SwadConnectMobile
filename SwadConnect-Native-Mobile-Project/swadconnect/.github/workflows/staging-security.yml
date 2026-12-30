@@ -1,0 +1,24 @@
+name: Staging security baseline
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dast:
+    environment: staging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Passive ZAP baseline (no active attack)
+        env:
+          TARGET: ${{ vars.SWAD_STAGING_URL }}
+        run: |
+          [[ "$TARGET" =~ ^https://(customer[-.]stage|customer[-.]staging|staging-customer)[a-z0-9.-]+$ ]]
+          mkdir -p zap-report
+          chmod 777 zap-report
+          docker run --rm -v "$PWD/zap-report:/zap/wrk" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t "$TARGET" -r baseline.html -J baseline.json -I
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-zap-report
+          path: zap-report/

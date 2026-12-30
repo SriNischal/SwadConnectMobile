@@ -15,6 +15,8 @@ def observe(p):
     if not p["gateway_order_id"]:return "creation_uncertain",0,None,24*HOUR
     if p["gateway_payment_id"]:return "already_associated",0,None,24*HOUR
     if not providers.razorpay_enabled():return "provider_unavailable",0,None,HOUR
+    if p["provider_mode"]!= "legacy" and not providers.payment_mode_matches(p["provider_mode"]):return "provider_mode_mismatch",0,None,24*HOUR
+    if p["provider_mode"]=="legacy" and providers.razorpay_mode()=="live":return "provider_mode_mismatch",0,None,24*HOUR
     try:
         gid=provider_id(p["gateway_order_id"],"order")
         result=providers.razorpay("/orders/"+gid+"/payments")

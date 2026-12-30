@@ -41,7 +41,8 @@ class Review(BaseModel):
 
 class VerificationInput(BaseModel):
     request_key:Key
-    ready_for_offline_review:bool
+    ready_for_offline_review:bool=False
+    document_review:bool=False
 
 class VerificationReview(Review):
     request_id:Id
@@ -64,12 +65,15 @@ def latest_verification(db,uid):
 def verification_view(db,r):
     v=latest_verification(db,r["user_id"])
     p=load(r["profile"])
-    return dict(kycStatus=r["kyc"],profileComplete=all(str(p.get(k,"")).strip() for k in ("name","city","vehicle")),
+    from .kyc import document_view
+    return dict(**document_view(db,r),kycStatus=r["kyc"],profileComplete=all(str(p.get(k,"")).strip() for k in ("name","city","vehicle")),
         request=None if not v else dict(id=v["id"],status=v["status"],current=v["identity_digest"]==identity_digest(p),
-        submittedAt=v["submitted_at"],reviewedAt=v["reviewed_at"],reviewNote=v["review_note"]))
+        reviewMode=v["review_mode"],submittedAt=v["submitted_at"],reviewedAt=v["reviewed_at"],reviewNote=v["review_note"]))
 
 def prevent_legacy_verification(db,r):
+    from .kyc import required,document_view
     v=latest_verification(db,r["user_id"])
+    if (required() or document_view(db,r)["documents"]) and (not v or v["review_mode"]!="document" or not document_view(db,r)["documentsApproved"]):fail("Complete document verification first",409)
     if v and (v["status"]!="approved" or v["identity_digest"]!=identity_digest(load(r["profile"]))):
         fail("Review the current rider verification request first",409)
     return bool(v)
@@ -89,6 +93,7 @@ def profile_identity_changed(db,r,new,active):
             fail("Finish your active assignment before changing your identity, city or vehicle",409)
         t=now()
         end_session(db,r,t)
+        db.execute("DELETE FROM dispatch_positions WHERE rider_id=?",(r["user_id"],))
         db.execute("""UPDATE rider_profiles SET kyc=CASE WHEN kyc='suspended' THEN 'suspended' ELSE 'pending' END,
           docs=?,mins=mins+CASE WHEN online=1 THEN greatest(0,(?-since)/60000) ELSE 0 END,online=0 WHERE user_id=?""",
           (dump({k:0 for k in DOCS}),t,r["user_id"]))
@@ -103,17 +108,23 @@ def get_verification(request:Request):
 @router.post(P+"/verification",status_code=201)
 def request_verification(request:Request,body:VerificationInput):
     throttle(request,"rider-verification",6)
-    if not body.ready_for_offline_review:fail("Confirm readiness for offline verification")
+    if not body.ready_for_offline_review and not body.document_review:fail("Confirm readiness for document review")
     with transaction(True) as db:
         u=actor(db,request,"rider");r=rider(db,u["id"]);p=load(r["profile"])
         old=one(db,"SELECT * FROM rider_verification_requests WHERE rider_id=? AND request_key=?",(u["id"],body.request_key))
         if old:return verification_view(db,r)
-        if r["kyc"]=="verified":fail("Your rider profile is already verified",409)
+        from .kyc import required, document_view
+        evidence=document_view(db,r)
+        if required() or evidence["documents"] or body.document_review:
+            if not body.document_review or not evidence["documentsReady"]:fail("Upload all applicable current documents before requesting review",409)
+            mode="document"
+        else:mode="offline"
+        if r["kyc"]=="verified" and mode=="offline":fail("Your rider profile is already verified",409)
         if not all(str(p.get(k,"")).strip() for k in ("name","city","vehicle")):fail("Save your name, city and vehicle in Profile first",409)
         if one(db,"SELECT 1 FROM rider_verification_requests WHERE rider_id=? AND status='pending'",(u["id"],)):fail("A review is already pending",409)
-        insert(db,"INSERT INTO rider_verification_requests(rider_id,identity_digest,request_key,status,submitted_at) VALUES(?,?,?,'pending',?)",
-               (u["id"],identity_digest(p),body.request_key,now()))
-        audit(db,u["id"],"Rider requested offline identity and vehicle verification")
+        insert(db,"INSERT INTO rider_verification_requests(rider_id,identity_digest,request_key,status,submitted_at,review_mode) VALUES(?,?,?,'pending',?,?)",
+               (u["id"],identity_digest(p),body.request_key,now(),mode))
+        audit(db,u["id"],"Rider requested "+mode+" identity and vehicle verification")
         return verification_view(db,r)
 
 @router.get(A+"/{rider_id}/verification")
@@ -130,13 +141,16 @@ def review_verification(rider_id:int,body:VerificationReview,request:Request):
         u=actor(db,request,"admin");r=rider(db,rider_id);v=latest_verification(db,rider_id)
         if not v or v["id"]!=body.request_id or v["status"]!="pending" or r["kyc"] not in ("pending","suspended"):fail("This review is no longer pending",409)
         if v["identity_digest"]!=identity_digest(load(r["profile"])):fail("Rider profile changed; request a new review",409)
+        from .kyc import required,document_view
+        if body.decision=="approved" and (required() or v["review_mode"]=="document"):
+            if v["review_mode"]!="document" or not document_view(db,r)["documentsApproved"]:fail("Approve all current required documents first",409)
         db.execute("UPDATE rider_verification_requests SET status=?,reviewed_at=?,reviewer_id=?,review_note=? WHERE id=?",
                    (body.decision,now(),u["id"],note,v["id"]))
         if body.decision=="approved":
             # Offline eligibility decision, not an assertion that individual IDs/bank accounts were verified online.
             db.execute("UPDATE rider_profiles SET kyc=CASE WHEN kyc='suspended' THEN 'suspended' ELSE 'verified' END,online=0 WHERE user_id=?",(rider_id,))
-        notify(db,rider_id,"Rider verification reviewed",f"Your offline verification request was {body.decision}. See rider tools.")
-        audit(db,u["id"],f"Rider #{rider_id} offline verification request #{v['id']} {body.decision}")
+        notify(db,rider_id,"Rider verification reviewed",f"Your verification request was {body.decision}. See rider tools.")
+        audit(db,u["id"],f"Rider #{rider_id} verification request #{v['id']} {body.decision}")
         return verification_view(db,rider(db,rider_id))
 
 def ticket_projection(t):

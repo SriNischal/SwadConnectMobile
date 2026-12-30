@@ -332,3 +332,8 @@ body:has(.modal) .toast { visibility: hidden; }
 .ops-summary{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;margin:.65rem 0;padding:.75rem;background:var(--surface-soft,#f5f7f6);border-radius:10px}
 .ops-wrap{overflow-wrap:anywhere;word-break:break-word}
 @media(max-width:600px){.ops-filters{display:grid;grid-template-columns:minmax(0,1fr)}.ops-filters>.sc-feature-field,.ops-filters>.admin-search{max-width:none;width:100%}.ops-filters>.btn{width:100%}.ops-summary{align-items:flex-start}.ops-form .btn{width:100%}.ops-form textarea,.ops-form select,.ops-form input:not([type=checkbox]){font-size:1rem}}
+
+/* Phase 3 connected dispatch controls use the existing mobile form/table patterns. */
+.sc-feature-stack{display:grid;gap:1rem;min-width:0;margin-bottom:1rem}
+.sc-feature-stack>.admin-list-panel{min-width:0}
+.sc-feature-stack .sc-feature-actions{flex-wrap:wrap}

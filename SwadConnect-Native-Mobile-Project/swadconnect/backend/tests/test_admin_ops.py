@@ -115,9 +115,15 @@ def test_collected_online_case_queues_refund_not_provider_call(fixture,monkeypat
     command(f,"partner","moveOrder",oid,"ready")
     for stage in ("atRest","picked","atCust"):command(f,"rider","step",oid,stage)
     calls=[]
-    def mock_provider(path,body):
+    amount=round(body["expected_total"]*100)
+    monkeypatch.setenv("RAZORPAY_KEY_ID","rzp_test_fixture")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET","fixture-secret")
+    monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET","fixture-webhook")
+    def mock_provider(path,body=None):
+        if path.endswith("/refunds?count=100"):return {"items":[]}
+        if path=="/payments/pay_fixture":return dict(id="pay_fixture",amount=amount,currency="INR",status="captured")
         calls.append(path)
-        return dict(id="rfnd_fixture",amount=body["amount"],payment_id="pay_fixture",status="processed")
+        return dict(id="rfnd_fixture",amount=body["amount"],currency="INR",payment_id="pay_fixture",status="processed")
     monkeypatch.setattr(providers,"razorpay",mock_provider)
     case=new_case(f,oid,"non_delivery","online-nondelivery-case")
     call(f,"admin",ROOT+f"/cases/{case['id']}/review",dict(decision="non_delivery_cancelled",note="Confirmed non-delivery after investigation",

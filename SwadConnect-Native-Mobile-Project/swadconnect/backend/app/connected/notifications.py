@@ -4,6 +4,8 @@ from fastapi.responses import Response
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel,Field
 import json,re
+from typing import Literal
+from fastapi import HTTPException
 from .db import *
 from .security import actor,token_hash
 from .api import throttle
@@ -19,7 +21,7 @@ def web_push_configured():
 
 @router.get("/integrations/status")
 def integration_status():
-    return {"payments":providers.razorpay_enabled(),"otp":providers.otp_enabled(),
+    return {"payments":providers.razorpay_enabled(),"paymentMode":providers.razorpay_mode(),"mobilePayments":bool(providers.razorpay_enabled() and providers.payment_public_origin()),"otp":providers.otp_enabled(),"otpStatus":providers.otp_status(),"nativePush":providers.push_enabled(),"places":providers.maps_enabled(),
             "routes":providers.maps_enabled(),"push":web_push_configured(),
             "firebase":web_config() if web_push_configured() else None,
             "vapidKey":providers.env("FIREBASE_VAPID_PUBLIC_KEY") if web_push_configured() else None}
@@ -38,22 +40,22 @@ def mark_read(request:Request):
 
 class Device(BaseModel):
     token:str=Field(min_length=20,max_length=4096)
+    platform:Literal["web","android","ios"]="web"
 
 @router.post("/notifications/devices",dependencies=auth)
 def register_device(body:Device,request:Request):
     throttle(request,"push-device",10)
-    if not web_push_configured():
-        from fastapi import HTTPException
+    if not (web_push_configured() if body.platform=="web" else providers.push_enabled()):
         raise HTTPException(503,"Push notifications are not configured")
     with transaction(True) as db:
         u=actor(db,request);digest=token_hash(request.headers["Authorization"][7:])
-        db.execute("INSERT INTO push_devices VALUES(?,?,?,?) ON CONFLICT(token) DO UPDATE SET user_id=excluded.user_id,session_digest=excluded.session_digest,created_at=excluded.created_at",(body.token,u["id"],digest,now()))
+        db.execute("INSERT INTO push_devices(token,user_id,session_digest,created_at,platform) VALUES(?,?,?,?,?) ON CONFLICT(token) DO UPDATE SET user_id=excluded.user_id,session_digest=excluded.session_digest,created_at=excluded.created_at,platform=excluded.platform",(body.token,u["id"],digest,now(),body.platform))
         return {"registered":True}
 
 @router.post("/notifications/devices/remove",dependencies=auth)
 def remove_device(body:Device,request:Request):
     with transaction(True) as db:
-        u=actor(db,request);db.execute("DELETE FROM push_devices WHERE token=? AND user_id=?",(body.token,u["id"]))
+        u=actor(db,request);db.execute("DELETE FROM push_devices WHERE token=? AND user_id=? AND session_digest=?",(body.token,u["id"],token_hash(request.headers["Authorization"][7:])))
         return {"ok":True}
 
 @router.get("/notifications/firebase-sw.js",include_in_schema=False)
@@ -66,3 +68,22 @@ firebase.initializeApp("""+config+""");
 firebase.messaging();
 """
     return Response(script,media_type="application/javascript",headers={"Service-Worker-Allowed":"/","Cache-Control":"no-store"})
+
+@router.get("/notifications/devices/status",dependencies=auth)
+def device_status(request:Request):
+    with transaction() as db:
+        u=actor(db,request)
+        rs=rows(db,"SELECT platform,count(*) n FROM push_devices WHERE user_id=? AND session_digest=? GROUP BY platform",(u["id"],token_hash(request.headers["Authorization"][7:])))
+        return {"devices":{r["platform"]:r["n"] for r in rs}}
+
+@router.post("/admin/integrations/check",dependencies=auth)
+def integration_check(request:Request):
+    with transaction() as db:
+        actor(db,request,"admin")
+        counts=rows(db,"SELECT status,count(*) n FROM push_queue GROUP BY status")
+    throttle(request,"provider-check",4)
+    result={"otp":providers.otp_status(),"push":"configured" if providers.push_enabled() else "unconfigured","maps":"configured" if providers.maps_enabled() else "unconfigured","pushQueue":{r["status"]:r["n"] for r in counts}}
+    if providers.otp_enabled():
+        try:result["otp"]=providers.otp_probe()
+        except HTTPException:result["otp"]="provider_rejected"
+    return result

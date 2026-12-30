@@ -7,36 +7,73 @@ from .security import actor
 from .api import throttle
 from . import providers
 from threading import Lock
-import time
+import time, secrets
+from .scale_config import enabled
 
 router=APIRouter(tags=["Live delivery tracking"])
 auth=[Depends(HTTPBearer(auto_error=False))]
 FRESH_MS=120000
+SESSION_MS=12*60*60*1000
+ACTIVE=("toRest","atRest","picked","atCust")
 class Location(BaseModel):
     order_id:int=Field(gt=0)
     lat:float=Field(ge=-90,le=90,allow_inf_nan=False)
     lng:float=Field(ge=-180,le=180,allow_inf_nan=False)
     accuracy:float=Field(ge=0,le=5000,allow_inf_nan=False)
+    share_id:str|None=Field(default=None,max_length=100)
+    observed_at:int|None=Field(default=None,ge=0)
+
+class Stop(BaseModel):
+    share_id:str|None=Field(default=None,max_length=100)
 
 def authorized_order(db,u,oid):
     if u["role"] not in ("customer","rider","admin"):fail("Tracking is limited to the customer, assigned rider and operations",403)
-    return order_by_id(db,oid,u,u["role"])
+    o=order_by_id(db,oid,u,u["role"])
+    if u["role"]=="rider" and o["rider_stage"] in ("","req"):fail("Accept the delivery before viewing customer tracking details",409)
+    return o
+
+def require_active(o):
+    if o["status"] in CLOSED or o["rider_stage"] not in ACTIVE:fail("Location is permitted only during an active accepted delivery",409)
+
+@router.post("/rider/location/{order_id}/start",dependencies=auth)
+def start(order_id:int,request:Request):
+    throttle(request,"tracking-start",12)
+    with transaction(True) as db:
+        u=actor(db,request,"rider");o=authorized_order(db,u,order_id);require_active(o)
+        share=secrets.token_urlsafe(32);t=now()
+        db.execute("DELETE FROM rider_locations WHERE order_id=?",(order_id,))
+        db.execute("""INSERT INTO rider_tracking_sessions(order_id,rider_id,share_id,active,started_at,expires_at)
+            VALUES(?,?,?,TRUE,?,?) ON CONFLICT(order_id) DO UPDATE SET rider_id=excluded.rider_id,share_id=excluded.share_id,
+            active=TRUE,started_at=excluded.started_at,expires_at=excluded.expires_at""",(order_id,u["id"],share,t,t+SESSION_MS))
+        return {"shareId":share,"expiresAt":t+SESSION_MS}
 
 @router.post("/rider/location",dependencies=auth)
 def location(body:Location,request:Request):
     with transaction(True) as db:
-        u=actor(db,request,"rider");o=authorized_order(db,u,body.order_id)
-        if o["status"] in CLOSED or o["rider_stage"] not in ("toRest","atRest","picked","atCust"):fail("Location is permitted only during an active accepted delivery",409)
-        last=one(db,"SELECT recorded_at FROM rider_locations WHERE order_id=?",(o["id"],))
-        if last and now()-last["recorded_at"]<2000:return {"accepted":False,"message":"Location update throttled"}
-        db.execute("INSERT INTO rider_locations VALUES(?,?,?,?,?,?) ON CONFLICT(order_id) DO UPDATE SET rider_id=excluded.rider_id,lat=excluded.lat,lng=excluded.lng,accuracy=excluded.accuracy,recorded_at=excluded.recorded_at",
-                   (o["id"],u["id"],body.lat,body.lng,body.accuracy,now()))
-        return {"accepted":True,"recordedAt":now()}
+        u=actor(db,request,"rider");o=authorized_order(db,u,body.order_id);require_active(o);t=now()
+        sharing=one(db,"SELECT * FROM rider_tracking_sessions WHERE order_id=? FOR UPDATE",(o["id"],))
+        if sharing:
+            if not sharing["active"] or sharing["expires_at"]<=t or sharing["rider_id"]!=u["id"] or body.share_id!=sharing["share_id"]:fail("Start a new location sharing session",409)
+            if body.observed_at is None or not t-FRESH_MS<=body.observed_at<=t+15000:fail("GPS sample is stale or device clock is incorrect",422)
+        elif body.share_id or enabled("SWAD_TRACKING_REQUIRE_SESSION") or providers.env("SWAD_ENVIRONMENT")=="production":
+            fail("Start a location sharing session first",409)
+        observed=body.observed_at or t
+        last=one(db,"SELECT recorded_at,observed_at FROM rider_locations WHERE order_id=?",(o["id"],))
+        if last and (t-last["recorded_at"]<2000 or observed<=last["observed_at"]):return {"accepted":False,"message":"Location update throttled or out of order"}
+        db.execute("""INSERT INTO rider_locations(order_id,rider_id,lat,lng,accuracy,recorded_at,observed_at) VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(order_id) DO UPDATE SET rider_id=excluded.rider_id,lat=excluded.lat,lng=excluded.lng,
+            accuracy=excluded.accuracy,recorded_at=excluded.recorded_at,observed_at=excluded.observed_at""",
+                   (o["id"],u["id"],body.lat,body.lng,body.accuracy,t,observed))
+        return {"accepted":True,"recordedAt":t}
 
 @router.post("/rider/location/{order_id}/stop",dependencies=auth)
-def stop(order_id:int,request:Request):
+def stop(order_id:int,request:Request,body:Stop|None=None):
     with transaction(True) as db:
         u=actor(db,request,"rider");authorized_order(db,u,order_id)
+        sharing=one(db,"SELECT * FROM rider_tracking_sessions WHERE order_id=? FOR UPDATE",(order_id,))
+        if sharing:
+            if not body or sharing["share_id"]!=body.share_id or sharing["rider_id"]!=u["id"]:return {"ok":True,"stale":True}
+            db.execute("UPDATE rider_tracking_sessions SET active=FALSE WHERE order_id=?",(order_id,))
         db.execute("DELETE FROM rider_locations WHERE order_id=? AND rider_id=?",(order_id,u["id"]))
         return {"ok":True}
 
@@ -47,7 +84,10 @@ def tracking_data(db,u,o):
     pickup=p.get("restaurantCoordinates")
     if not pickup:pickup=load(restaurant(db,o["restaurant_id"])["profile"]).get("coordinates")
     # Never expose the rider/customer position to unrelated accounts or before assignment.
-    l=one(db,"SELECT * FROM rider_locations WHERE order_id=? AND rider_id=? AND recorded_at>?",(o["id"],o["rider_id"],now()-FRESH_MS))
+    t=now()
+    l=one(db,"""SELECT l.* FROM rider_locations l LEFT JOIN rider_tracking_sessions s ON s.order_id=l.order_id
+        WHERE l.order_id=? AND l.rider_id=? AND l.recorded_at>? AND (l.observed_at=0 OR l.observed_at>?)
+        AND (s.order_id IS NULL OR (s.active AND s.expires_at>? AND s.rider_id=l.rider_id))""",(o["id"],o["rider_id"],t-FRESH_MS,t-FRESH_MS,t))
     return {"orderId":o["id"],"status":o["status"],"stage":o["rider_stage"],
             "location":dict(lat=l["lat"],lng=l["lng"],accuracy=l["accuracy"],recordedAt=l["recorded_at"]) if l else None,
             "pickup":pickup,"dropoff":p["address"].get("coordinates"),"routeEnabled":providers.maps_enabled()}
@@ -66,7 +106,7 @@ def tracking_route(order_id:int,request:Request):
         u=actor(db,request);o=authorized_order(db,u,order_id)
         data=tracking_data(db,u,o)
     location=data["location"];target=data["dropoff"] if data["stage"] in ("picked","atCust") else data["pickup"]
-    if not location or not target:fail("Fresh rider coordinates and a mapped destination are required",409)
+    if not location or not target or location["accuracy"]>200:fail("Fresh accurate rider coordinates and a mapped destination are required",409)
     key=(order_id,data["stage"],round(location["lat"],3),round(location["lng"],3),target["lat"],target["lng"])
     with _lock:
         t=time.monotonic()

@@ -56,6 +56,11 @@ export interface Ticket {
   id: number;
   orderId?:number|null;
   releaseStatus?:string|null;
+  triageQueue?:string;
+  responseDueAt?:number;
+  targetMinutes?:number;
+  triageNote?:string|null;
+  responseStatus?:string;
   restaurantId?:number|null;
   who: 'Restaurant' | 'Rider' | 'Customer';
   name: string;

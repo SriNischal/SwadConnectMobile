@@ -1,0 +1,1 @@
+PASS: 126 resources; references, private networks, roles, health checks, listener limits, CDN allowlist (6 cases)

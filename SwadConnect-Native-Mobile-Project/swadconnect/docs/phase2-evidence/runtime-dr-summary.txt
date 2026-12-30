@@ -1,0 +1,7 @@
+Database roles and PostGIS ready
+Schema migration and runtime grants verified
+Runtime role cannot create tables or alter migration ledger
+Loaded 12 sample kitchens. Log in as admin@swad.local, partner@swad.local, customer@swad.local or rider@swad.local using the password you entered.
+Created synthetic photo and encrypted verification fixture for recovery drill
+Both replicas ready with worker/Redis; cross-replica session, role rejection and real WebSocket passed
+Cold restore aggregate counts and schema match; elapsed 3s (isolated test only)

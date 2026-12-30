@@ -1,3 +1,4 @@
+import { runtimeConfig } from '@swad/shared';
 import { LiveOrderTracking } from '@swad/ui';
 import { CONNECTED, connected } from '../services/connected';
 import { useState } from 'react';
@@ -102,7 +103,7 @@ export default function Track() {
 
         <div className="track-progress">
           {!CONNECTED&&!o.scheduledFor && !o.cancelled && <><MiniMap progress={progress}/><p className="map-caption m">Simulated delivery route</p></>}
-          {CONNECTED&&!o.cancelled&&!delivered&&<LiveOrderTracking key={o.id} client={connected} orderId={o.id} browserKey={import.meta.env.VITE_GOOGLE_MAPS_API_KEY}/>}
+          {CONNECTED&&!o.cancelled&&!delivered&&<LiveOrderTracking key={o.id} client={connected} orderId={o.id} browserKey={(runtimeConfig().googleMapsKey || import.meta.env.VITE_GOOGLE_MAPS_API_KEY)}/>}
           <section className="card timeline-card">
             <SectionHeading title="Order progress" icon="clock"/>
             <ul className="timeline">

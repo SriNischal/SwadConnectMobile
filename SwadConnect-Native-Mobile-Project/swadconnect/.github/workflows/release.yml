@@ -1,0 +1,140 @@
+name: Cloud release
+on:
+  workflow_dispatch:
+    inputs:
+      promote:
+        description: "Promote the tested staging release to the protected production environment"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: swad-cloud-release
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.SWAD_ENABLE_CLOUD_DEPLOY == 'true')
+    uses: ./.github/workflows/ci.yml
+  build:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      api: ${{ steps.images.outputs.api }}
+      web: ${{ steps.images.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 7200
+      - name: Resolve ECR repositories
+        id: repos
+        env:
+          STACK: ${{ vars.SWAD_STACK }}
+        run: |
+          api=$(aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='ApiRepository'].OutputValue | [0]" --output text)
+          web=$(aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='WebRepository'].OutputValue | [0]" --output text)
+          test "$api" != None && test "$web" != None
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${api%%/*}"
+      - name: Build or retrieve immutable commit images
+        env:
+          API_REPO: ${{ steps.repos.outputs.api }}
+          WEB_REPO: ${{ steps.repos.outputs.web }}
+        run: |
+          for kind in api web; do
+            if [ "$kind" = api ]; then repo="$API_REPO"; else repo="$WEB_REPO"; fi
+            if aws ecr describe-images --repository-name "${repo#*/}" --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+              docker pull "$repo:$GITHUB_SHA"
+              docker tag "$repo:$GITHUB_SHA" "swad-$kind:release"
+            else
+              docker build --platform linux/amd64 -f "deploy/Dockerfile.$kind" -t "swad-$kind:release" .
+              docker tag "swad-$kind:release" "$repo:$GITHUB_SHA"
+            fi
+          done
+      - name: Scan API image
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: swad-api:release
+          format: table
+          exit-code: '1'
+          severity: 'HIGH,CRITICAL'
+      - name: Scan web image
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: swad-web:release
+          format: table
+          exit-code: '1'
+          severity: 'HIGH,CRITICAL'
+      - name: Publish immutable image digests
+        id: images
+        env:
+          API_REPO: ${{ steps.repos.outputs.api }}
+          WEB_REPO: ${{ steps.repos.outputs.web }}
+        run: |
+          for kind in api web; do
+            if [ "$kind" = api ]; then repo="$API_REPO"; else repo="$WEB_REPO"; fi
+            if ! aws ecr describe-images --repository-name "${repo#*/}" --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then docker push "$repo:$GITHUB_SHA"; fi
+            digest=$(aws ecr describe-images --repository-name "${repo#*/}" --image-ids imageTag="$GITHUB_SHA" --query 'imageDetails[0].imageDigest' --output text)
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            echo "$kind=$repo@$digest" >> "$GITHUB_OUTPUT"
+          done
+  staging:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 7200
+      - name: Deploy, migrate, verify and roll back on failure
+        env:
+          STACK: ${{ vars.SWAD_STACK }}
+          BUCKET: ${{ vars.CFN_TEMPLATE_BUCKET }}
+          CFN_ROLE: ${{ vars.CFN_EXECUTION_ROLE }}
+          API: ${{ needs.build.outputs.api }}
+          WEB: ${{ needs.build.outputs.web }}
+        run: |
+          flags=()
+          if [ -n "$CFN_ROLE" ]; then flags+=(--role "$CFN_ROLE"); fi
+          python ops/aws_release.py --stack "$STACK" --bucket "$BUCKET" "${flags[@]}" --apply release --api "$API" --web "$WEB" --release "$GITHUB_SHA"
+  production:
+    if: github.event_name == 'workflow_dispatch' && inputs.promote
+    needs: [build, staging]
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 7200
+      - name: Promote same verified images (production approval required)
+        env:
+          STACK: ${{ vars.SWAD_STACK }}
+          BUCKET: ${{ vars.CFN_TEMPLATE_BUCKET }}
+          CFN_ROLE: ${{ vars.CFN_EXECUTION_ROLE }}
+          API: ${{ needs.build.outputs.api }}
+          WEB: ${{ needs.build.outputs.web }}
+        run: |
+          flags=()
+          if [ -n "$CFN_ROLE" ]; then flags+=(--role "$CFN_ROLE"); fi
+          python ops/aws_release.py --stack "$STACK" --bucket "$BUCKET" "${flags[@]}" --apply release --api "$API" --web "$WEB" --release "$GITHUB_SHA"

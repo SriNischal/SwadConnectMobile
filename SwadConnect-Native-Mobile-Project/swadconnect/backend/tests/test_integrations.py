@@ -124,7 +124,8 @@ class IntegrationsTest(unittest.TestCase):
         payment={"id":"pay_fixture1","order_id":"order_fixture1","amount":amount,"currency":"INR","status":"captured"}
         def provider(path,data=None):
             if path=="/orders":return {"id":"order_fixture1","amount":data["amount"],"currency":"INR"}
-            if path.endswith("/refund"):return {"id":"rfnd_fixture1","payment_id":payment["id"],"amount":amount,"status":"processed"}
+            if path.endswith("/refund"):return {"id":"rfnd_fixture1","payment_id":payment["id"],"currency":"INR","amount":amount,"status":"processed"}
+            if path.endswith("/refunds?count=100"):return {"items":[]}
             if path.endswith("/payments"):return {"items":[payment]}
             if path=="/payments/pay_fixture1":return payment
             self.fail("Unexpected provider request "+path)

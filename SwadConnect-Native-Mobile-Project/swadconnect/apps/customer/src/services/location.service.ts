@@ -1,3 +1,4 @@
+import { runtimeConfig } from '@swad/shared';
 import { currentDevicePosition } from '@swad/shared';
 import type { Coordinates, DeliveryLocation } from '../types';
 import { knownLocation } from '../data/locations';
@@ -15,7 +16,7 @@ type PlacesLibrary = { PlaceAutocompleteElement: new (options: { includedRegionC
 type GeocodingLibrary = { Geocoder: new ()=>{geocode: (request:{location:Coordinates})=>Promise<{results:{address_components:Component[];formatted_address:string}[]}>} };
 export type ResolvedLocation = { location: DeliveryLocation; formattedAddress?: string };
 
-const key=import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim();
+const key=(runtimeConfig().googleMapsKey || import.meta.env.VITE_GOOGLE_MAPS_API_KEY)?.trim();
 export const hasPlacesKey=!!key;
 const maps=()=>loadGoogleMaps(key);
 

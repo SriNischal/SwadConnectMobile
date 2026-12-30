@@ -17,6 +17,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(PaymentBrowserPlugin.class);
+        registerPlugin(SwadNativePushPlugin.class);
         super.onCreate(savedInstanceState);
         applySystemTextSize();
     }

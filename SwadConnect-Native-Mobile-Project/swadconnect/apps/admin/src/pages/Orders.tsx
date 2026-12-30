@@ -1,3 +1,4 @@
+import { runtimeConfig } from '@swad/shared';
 import {CaseDialog} from './AdminOperations';
 import { CONNECTED, connected } from '../services/connected';
 import { Link } from 'react-router-dom';
@@ -126,7 +127,7 @@ export default function Orders() {
       </Modal>}
       {view && (
         <Modal title={`Order #${view.id}`} closeLabel="Close" onClose={() => setViewId(null)} width={520}>
-          {CONNECTED&&view.rider&&!["delivered","cancelled","rejected"].includes(view.st)&&<LiveOrderTracking key={view.id} client={connected} orderId={view.id} browserKey={import.meta.env.VITE_GOOGLE_MAPS_API_KEY}/>}
+          {CONNECTED&&view.rider&&!["delivered","cancelled","rejected"].includes(view.st)&&<LiveOrderTracking key={view.id} client={connected} orderId={view.id} browserKey={(runtimeConfig().googleMapsKey || import.meta.env.VITE_GOOGLE_MAPS_API_KEY)}/>}
           <div className="order-detail-status"><Badge tone={statusTone(view.st)}>{ORDER_LABEL[view.st]}</Badge><b>{inr(view.total)}</b></div>
           <dl className="admin-detail-grid">
             <div><dt>Customer</dt><dd>{view.cust}</dd></div>

@@ -1,3 +1,5 @@
+> **Payment update:** For the current implementation, activation, migration 016 and native browser checkout use [Production payment integration](production-payments.md). Payment notes below describe the historical integration baseline.
+
 > **Current PostgreSQL release:** For database setup and existing-data import, first read [PostgreSQL migration](postgresql-migration.md). Other external service instructions below remain applicable.
 
 # SwadConnect — connected feature and integration update

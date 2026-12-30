@@ -1,0 +1,4 @@
+0947f32e0ca75ecc58c808af4975928ed9680b667974bfbe9ec085ca468e23f6  SwadConnect-customer-emulator-debug.apk
+36d5076c972b2f2f0db665e0e3787533a9d6b1c46efd492cdecf5ef90c685710  SwadConnect-partner-emulator-debug.apk
+02863d53f061a3796485a1ac459818018e566d6fdb1586f61b0d86d215bdce00  SwadConnect-rider-emulator-debug.apk
+d2b442291c15cd703d69db1a3f0befbbd773f3c7d7bc4535dc3de95e318eff07  SwadConnect-admin-emulator-debug.apk

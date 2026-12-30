@@ -42,6 +42,9 @@ def reserve_phone(db, digest, t):
     if wait>0:
         raise HTTPException(429,"Please wait before requesting another code.",headers={"Retry-After":str(wait)})
 
+def auth_binding(u):
+    return hashlib.sha256(("swad-otp-v1:"+str(u["id"])+":"+u["password"]).encode()).hexdigest()
+
 def challenge_response(challenge, expires):
     return {"challenge_id":challenge,"expires_in":max(0,math.floor((expires-now())/1000)),
             "resend_after":OTP_RESEND,"message":"If eligible, a verification code was requested."}
@@ -92,7 +95,7 @@ def phone_status(request:Request):
 @router.post("/otp/start")
 def otp_start(body:Start,request:Request):
     otp_throttle(request,"otp-start",8)
-    if not providers.otp_enabled():raise HTTPException(503,"SMS verification is not configured")
+    providers.require_otp()
     phone=phone_number(body.phone); digest=hashlib.sha256(phone.encode()).hexdigest()
     challenge=secrets.token_urlsafe(32); t=now()
     with transaction(True) as db:
@@ -108,8 +111,8 @@ def otp_start(body:Start,request:Request):
         if u and body.purpose=="login" and mfa.protected(db,u):u=None
         uid=u["id"] if u else None
         db.execute("UPDATE otp_challenges SET used=1 WHERE phone_digest=? AND used=0",(digest,))
-        db.execute("INSERT INTO otp_challenges(id,user_id,role,phone_digest,phone,purpose,expires,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                   (challenge,uid,body.role,digest,phone,body.purpose,t+OTP_TTL*1000,t))
+        db.execute("INSERT INTO otp_challenges(id,user_id,role,phone_digest,phone,purpose,expires,created_at,auth_binding) VALUES(?,?,?,?,?,?,?,?,?)",
+                   (challenge,uid,body.role,digest,phone,body.purpose,t+OTP_TTL*1000,t,auth_binding(u) if uid else None))
     if uid is not None:
         send_challenge(challenge,phone,hide_provider_error=body.purpose!="enroll")
     return challenge_response(challenge,t+OTP_TTL*1000)
@@ -117,7 +120,7 @@ def otp_start(body:Start,request:Request):
 @router.post("/otp/verify")
 def otp_verify(body:Verify,request:Request):
     otp_throttle(request,"otp-verify",20)
-    if not providers.otp_enabled():raise HTTPException(503,"SMS verification is not configured")
+    providers.require_otp()
     with transaction(True) as db:
         c=one(db,"SELECT * FROM otp_challenges WHERE id=?",(body.challenge_id,))
         if not c or c["purpose"] not in ("enroll","login","reset") or c["used"] or c["expires"]<now() or c["attempts"]>=OTP_ATTEMPTS:raise HTTPException(400,"Invalid or expired verification")
@@ -133,7 +136,7 @@ def otp_verify(body:Verify,request:Request):
         # Single consumption even if two requests race.
         if not db.execute("UPDATE otp_challenges SET used=1 WHERE id=? AND used=0 AND expires>?",(c["id"],now())).rowcount:raise HTTPException(409,"Verification already used or expired")
         u=one(db,"SELECT * FROM users WHERE id=? AND role=? AND blocked=0",(c["user_id"],c["role"]))
-        if not u:raise HTTPException(400,"Account unavailable")
+        if not u or c["auth_binding"]!=auth_binding(u):raise HTTPException(400,"Account changed; request a new verification code")
         if c["purpose"]=="enroll":
             current=actor(db,request,c["role"])
             if current["id"]!=u["id"]:raise HTTPException(403,"Account changed")
@@ -171,7 +174,7 @@ class CustomerRegistrationVerify(BaseModel):
 @router.post("/customer-registration/start")
 def customer_registration_start(body:CustomerRegistrationStart,request:Request):
     otp_throttle(request,"otp-start",8)
-    if not providers.otp_enabled():fail("SMS verification is not configured",503)
+    providers.require_otp()
     phone=phone_number(body.phone);digest=hashlib.sha256(phone.encode()).hexdigest()
     challenge=secrets.token_urlsafe(32);t=now()
     with transaction(True) as db:
@@ -189,7 +192,7 @@ def customer_registration_verify(body:CustomerRegistrationVerify,request:Request
     from .security import create_user
     from .api import provision
     otp_throttle(request,"otp-verify",20)
-    if not providers.otp_enabled():fail("SMS verification is not configured",503)
+    providers.require_otp()
     with transaction(True) as db:
         c=one(db,"SELECT * FROM otp_challenges WHERE id=? AND purpose='register' AND role='customer'",(body.challenge_id,))
         if not c or c["used"] or c["expires"]<now() or c["attempts"]>=OTP_ATTEMPTS:fail("Invalid or expired verification",400)

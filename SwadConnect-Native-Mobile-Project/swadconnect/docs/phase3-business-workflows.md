@@ -1,5 +1,7 @@
 # SwadConnect — Phase 3 connected business workflows
 
+> Historical pilot report. See [Phase 3 core-workflow completion](phase3-completion.md) for the cumulative December 29 release and current remaining items.
+
 **Implementation date:** 24 December 2026  
 **Baseline:** SwadConnect Phase 1 Backend Optimization project  
 **Delivery stage:** Integrated local-development pilot (not production sign-off)

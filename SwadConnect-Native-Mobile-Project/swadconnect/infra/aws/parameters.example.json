@@ -1,0 +1,16 @@
+{
+  "Environment": "staging",
+  "NetworkOctet": "80",
+  "HostedZoneId": "REPLACE_HOSTED_ZONE_ID",
+  "CertificateArn": "REPLACE_REGIONAL_ACM_CERTIFICATE_ARN",
+  "RuntimeSecretArn": "REPLACE_ARN_OF_STAGING_JSON_SECRET",
+  "CustomerHost": "customer-stage.example.com",
+  "PartnerHost": "partner-stage.example.com",
+  "RiderHost": "rider-stage.example.com",
+  "AdminHost": "admin-stage.example.com",
+  "ApiHost": "api-stage.example.com",
+  "AlertEmail": "replace@example.com",
+  "EnableServices": "false",
+  "EnablePush": "false",
+  "RequireAdminMfa": "true"
+}

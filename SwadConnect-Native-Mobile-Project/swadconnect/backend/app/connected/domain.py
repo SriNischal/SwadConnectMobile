@@ -223,6 +223,10 @@ def zone_rules(db,p,addr):
 def serviceable(db,r,addr):
     p=load(r["profile"]); s=settings(db)
     if not open_restaurant(r) or not same(p["city"],addr.get("city")): fail("Restaurant cannot serve this address",409)
+    from .kyc import required
+    if required():
+        from .partner_ops import enforce_document_review
+        enforce_document_review(db,r)
     if s["zones"].get(p["area"]) is False or s["zones"].get(addr.get("area")) is False: fail("Delivery area is closed",409)
     zones=zone_rules(db,p,addr)
     if any(not z["enabled"] for z in zones): fail("Delivery zone is closed",409)
@@ -289,6 +293,18 @@ def quote_dishes(db,r,raw_lines):
     return lines,items
 
 
+def choose_merchant_offer(db,rid,items):
+    """Choose the same best discount as before, with deterministic tie attribution."""
+    best=None;discount=0
+    for o in rows(db,"SELECT id,data FROM restaurant_resources WHERE restaurant_id=? AND kind='offer' ORDER BY id",(rid,)):
+        offer=load(o["data"])
+        if offer["on"] and items>=money(offer["min"]):
+            amount=int((Decimal(items)*Decimal(str(offer["pct"]))/100).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
+            if amount>discount:
+                discount=amount;best=dict(id=o["id"],title=offer["t"],percent=offer["pct"])
+    return best,discount
+
+
 def price_quote(db,user,data):
     data=obj(data)
     r=restaurant(db,text(data.get("restaurant_id"),100,True),public=True)
@@ -321,10 +337,7 @@ def price_quote(db,user,data):
         elif c["kind"]=="Free delivery":coupon_free=True
         else:fail("Coupon configuration invalid",409)
     else:
-        for o in rows(db,"SELECT data FROM restaurant_resources WHERE restaurant_id=? AND kind='offer'",(r["id"],)):
-            offer=load(o["data"])
-            if offer["on"] and items>=money(offer["min"]):
-                discount=max(discount,int((Decimal(items)*Decimal(str(offer["pct"]))/100).quantize(Decimal("1"),rounding=ROUND_HALF_UP)))
+        _,discount=choose_merchant_offer(db,r["id"],items)
     waived=items>=29900 or coupon_free; delivery=money(p["fee"]); platform=money(st["fee"]); packaging=2000
     gst=int((Decimal(items)*Decimal("0.05")).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
     donation=300 if donate else 0
@@ -334,6 +347,15 @@ def price_quote(db,user,data):
 
 
 def handover_key():
+    # Binary legacy keys can be imported losslessly into Secrets Manager.
+    encoded=os.environ.get("SWAD_HANDOVER_KEY_BASE64")
+    if encoded:
+        import base64
+        try:
+            key=base64.b64decode(encoded,validate=True)
+            if len(key)<32:raise ValueError()
+            return key
+        except ValueError:raise RuntimeError("Invalid base64 handover key") from None
     raw=os.environ.get("SWAD_HANDOVER_SECRET")
     if raw:
         if len(raw)<32: raise RuntimeError("SWAD_HANDOVER_SECRET must have at least 32 characters")
@@ -370,6 +392,8 @@ def event(db,o,status,user,extra=""):
         from .phase3 import record_delivery_rewards
         record_delivery_rewards(db,o)
     if status in CLOSED:
+        from .dispatch import resolve_offer
+        resolve_offer(db,o,"closed")
         db.execute("DELETE FROM rider_locations WHERE order_id=?",(o["id"],))
     if status in ("cancelled","rejected") and o["status"]=="placed":
         # Before kitchen acceptance reserved stock returns; after preparation begins stock is adjusted manually.
@@ -392,7 +416,7 @@ def place(db,user,data,captured_intent=None):
         if not payment or not payment["gateway_payment_id"]:fail("Verified captured payment required",409)
     else:
         if data.get("payment")!="cod":fail("Use the secure online checkout endpoint for online payment",409)
-        if one(db,"SELECT 1 FROM payment_intents WHERE customer_id=? AND idempotency=?",(user["id"],idem)):fail("This checkout has an online payment attempt",409)
+        if one(db,"SELECT 1 FROM payment_intents WHERE customer_id=? AND idempotency=? UNION ALL SELECT 1 FROM payment_checkout_aliases WHERE customer_id=? AND idempotency=?",(user["id"],idem,user["id"],idem)):fail("This checkout has an online payment attempt",409)
     if data.get("scheduledFor"): fail("Scheduled delivery is not enabled in connected mode",409)
     r,addr,lines,bill,km=price_quote(db,user,data)
     # A stale quote cannot silently charge a changed price.
@@ -405,8 +429,12 @@ def place(db,user,data,captured_intent=None):
     d=0 if km is None else max(0,round((km-2)*pay_settings["perkm"],2))
     peak=pay_settings["peak"] if pay_settings["peakFrom"]<=datetime.now(IST).strftime("%H:%M")<=pay_settings["peakTo"] else 0
     pay=dict(b=pay_settings["base"],d=d,p=peak,tip=bill["tip"],t=round(pay_settings["base"]+d+peak+bill["tip"],2))
+    coupon=text(data.get("coupon") or "",30).upper()
     payload=dict(restaurantId=r["public_id"],restaurantName=p["name"],restaurantArea=p["area"],restaurantStreet=p["street"],restaurantCity=p["city"],restaurantCoordinates=p.get("coordinates"),
-                 customerName=user["name"],address=addr,lines=lines,bill=bill,payment="online" if captured_intent else "cod",instructions=instructions,note=note,km=km, riderPay=pay,commission=r["commission"],commissionGst=pay_settings["gst"],merchantDiscount=bill["discount"] if not data.get("coupon") else 0)
+                 customerName=user["name"],address=addr,lines=lines,bill=bill,payment="online" if captured_intent else "cod",instructions=instructions,note=note,km=km, riderPay=pay,commission=r["commission"],commissionGst=pay_settings["gst"],merchantDiscount=bill["discount"] if not coupon else 0)
+    if not coupon and bill["discount"]:
+        offer,_=choose_merchant_offer(db,r["id"],money(bill["items"]))
+        if offer:payload["merchantOffer"]=offer
     st="accepted" if r["auto_accept"] else "placed"
     # PostgreSQL identity sequence generates unique IDs without a table-wide MAX query.
     oid=insert(db,"""INSERT INTO orders(customer_id,restaurant_id,status,created_at,accepted_at,prep_minutes,payload,code_digest,code_secret,idempotency)
@@ -421,7 +449,6 @@ def place(db,user,data,captured_intent=None):
             db.execute("INSERT INTO stock_reservations(order_id,dish_id,quantity) VALUES(?,?,?) ON CONFLICT(order_id,dish_id) DO UPDATE SET quantity=stock_reservations.quantity+excluded.quantity",(oid,row["id"],line["qty"]))
             if stock["quantity"]>stock["threshold"]>=stock["quantity"]-line["qty"]:
                 notify(db,r["owner_id"],"Low menu stock",line["name"]+" is at or below its stock threshold.",preference=("alerts","stock"),scope=r["id"])
-    coupon=text(data.get("coupon") or "",30).upper()
     if coupon and one(db,"SELECT code FROM platform_coupons WHERE code=?",(coupon,)):
         db.execute("INSERT INTO coupon_redemptions VALUES(?,?)",(oid,coupon))
     o=one(db,"SELECT * FROM orders WHERE id=?",(oid,));event(db,o,st,user)
@@ -436,6 +463,7 @@ def customer_order(db,o,rider=_MISSING,rate=_MISSING):
     if rider is _MISSING:rider=one(db,"SELECT u.name,r.profile FROM users u JOIN rider_profiles r ON r.user_id=u.id WHERE u.id=?",(o["rider_id"],)) if o["rider_id"] else None
     if rate is _MISSING:rate=one(db,"SELECT food,rider,text FROM ratings WHERE order_id=?",(o["id"],))
     state=o["status"]; rs=o["rider_stage"]
+    if rs in ("","req"):rider=None
     stage="delivered" if state=="delivered" else "arriving" if rs=="atCust" else "picked" if state=="picked" else "placed" if state=="placed" else "assigned" if rs in ("toRest","atRest") else "preparing"
     return dict(id=o["id"],restaurantId=p["restaurantId"],restaurantName=p["restaurantName"],lines=p["lines"],bill=p["bill"],payment=p["payment"],
         address=f'{a["label"]}: {a["line"]}, {a["area"]}, {a["city"]}',instructions=p["instructions"],note=p["note"],placedAt=o["created_at"],
@@ -484,8 +512,9 @@ def partner_orders_batch(db,orders):
 
 def rider_order(o,uid,assigned=False,rejected=False):
     p=load(o["payload"]);a=p["address"]
+    if o["rider_stage"] in ("","req"):assigned=False
     st="rejected" if rejected else "done" if o["status"]=="delivered" else "req" if o["rider_stage"] in ("","req") else o["rider_stage"]
-    return dict(id=o["id"],codeRetryAt=o["code_retry_at"] if assigned and o["status"]=="picked" and o["code_retry_at"]>now() else None,kitchenReady=o["status"]=="ready",pickupRequired=o["pickup_required"],pickupConfirmed=bool(o["pickup_confirmed_at"] and o["pickup_confirmed_rider"]==o["rider_id"]),st=st,rest=p["restaurantName"],ra=f'{p["restaurantStreet"]}, {p["restaurantArea"]}, {p["restaurantCity"]}',cust=p["customerName"] if assigned else "Customer",ca=f'{a["line"]}, {a["area"]}, {a["city"]}' if assigned else f'{a["area"]}, {a["city"]}',pk=0,dr=p["km"] or 0,
+    return dict(id=o["id"],dispatchExpiresAt=o.get("dispatch_expires_at") if st=="req" else None,codeRetryAt=o["code_retry_at"] if assigned and o["status"]=="picked" and o["code_retry_at"]>now() else None,kitchenReady=o["status"]=="ready",pickupRequired=o["pickup_required"],pickupConfirmed=bool(o["pickup_confirmed_at"] and o["pickup_confirmed_rider"]==o["rider_id"]),st=st,rest=p["restaurantName"],ra=f'{p["restaurantStreet"]}, {p["restaurantArea"]}, {p["restaurantCity"]}',cust=p["customerName"] if assigned else "Customer",ca=f'{a["line"]}, {a["area"]}, {a["city"]}' if assigned else f'{a["area"]}, {a["city"]}',pk=o.get("dispatch_pickup_km") or 0,dr=p["km"] or 0,
         pay=p["riderPay"],cod=p["payment"]=="cod",amt=p["bill"]["total"] if p["payment"]=="cod" else 0,at=o["delivered_at"] or o["created_at"])
 
 
@@ -546,7 +575,8 @@ def snapshot(db,u,role,selected=None):
         if r["online"] and r["kyc"]=="verified" and not any(x["st"] in ("toRest","atRest","picked","atCust") for x in deliveries):
             for o in rows(db,"""SELECT o.* FROM orders o WHERE o.status IN ('accepted','ready') AND o.rider_id IS NULL
                  AND swad_city(o.payload::jsonb->>'restaurantCity')=swad_city(?)
-                 AND NOT EXISTS (SELECT 1 FROM delivery_rejections d WHERE d.order_id=o.id AND d.rider_id=?) ORDER BY o.id LIMIT 50""",(p["city"],uid)):
+                 AND NOT EXISTS (SELECT 1 FROM delivery_rejections d WHERE d.order_id=o.id AND d.rider_id=?)
+                 AND NOT EXISTS (SELECT 1 FROM dispatch_offers d WHERE d.order_id=o.id AND d.rider_id=? AND d.status IN ('expired','declined','superseded')) ORDER BY o.id LIMIT 50""",(p["city"],uid,uid)):
                 if same(p["city"],load(o["payload"])["restaurantCity"]):deliveries.append(rider_order(o,uid))
         return dict(kycStatus=r["kyc"],online=bool(r["online"]),since=r["since"],mins=r["mins"],shift=r["shift"],p=p,docs=load(r["docs"]),orders=deliveries,cash=rupees(r["cash"]),rej=r["rejected"],tickets=tickets_for(db,uid),signedOut=False)
     rests=[]

@@ -4,3 +4,4 @@ export * from './types';
 export * from './api/client';
 export * from './api/connected';
 export * from './native';
+export * from './runtime-config';

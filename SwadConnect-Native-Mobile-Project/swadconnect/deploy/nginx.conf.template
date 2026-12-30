@@ -1,0 +1,36 @@
+# DNS/hostnames are deployment parameters, not build-time values.
+map $host $swad_app {
+    default "";
+    ${CUSTOMER_HOST} customer;
+    ${PARTNER_HOST} partner;
+    ${RIDER_HOST} rider;
+    ${ADMIN_HOST} admin;
+}
+server {
+    listen 8080 default_server;
+    server_name _;
+    server_tokens off;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    location = /live { default_type application/json; return 200 '{"status":"alive"}'; }
+    location / {
+        if ($swad_app = "") { return 404; }
+        root /usr/share/nginx/html/$swad_app;
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header X-Frame-Options DENY always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+    }
+    location /assets/ {
+        if ($swad_app = "") { return 404; }
+        root /usr/share/nginx/html/$swad_app;
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+    location ~ ^/(api|docs|redoc)(/|$) { return 404; }
+}

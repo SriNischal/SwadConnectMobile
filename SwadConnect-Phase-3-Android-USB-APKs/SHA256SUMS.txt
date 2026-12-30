@@ -1,0 +1,4 @@
+7203ddb51762c0570b7397e2c9ea7240ba9371da96e8a63ba8899937dd4bce15  SwadConnect-customer-usb-debug.apk
+d48c6350b03a3fcc5c2d00332c5c93c3b299729c3a56eee83fddc5c0894d5465  SwadConnect-partner-usb-debug.apk
+1ccafc8325eb9f55b8e7150941ef157cd8f397051992fd72c85fac443345323a  SwadConnect-rider-usb-debug.apk
+6a50ddf5e33550ca4048cb1856ff7d0871f860886ea41b2b000fd78b37a58efe  SwadConnect-admin-usb-debug.apk

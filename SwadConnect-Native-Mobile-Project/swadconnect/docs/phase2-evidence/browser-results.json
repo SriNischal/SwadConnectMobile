@@ -1,0 +1,42 @@
+[
+  {
+    "role": "customer",
+    "widths": [
+      320,
+      390,
+      768,
+      1440
+    ],
+    "status": "PASS"
+  },
+  {
+    "role": "partner",
+    "widths": [
+      320,
+      390,
+      768,
+      1440
+    ],
+    "status": "PASS"
+  },
+  {
+    "role": "rider",
+    "widths": [
+      320,
+      390,
+      768,
+      1440
+    ],
+    "status": "PASS"
+  },
+  {
+    "role": "admin",
+    "widths": [
+      320,
+      390,
+      768,
+      1440
+    ],
+    "status": "PASS"
+  }
+]

@@ -37,13 +37,14 @@ export default function PlatformTools(){
   ];
   if(CONNECTED){
     const replace=(id:string,changes:Partial<FeatureModule>)=>Object.assign(modules.find(m=>m.id===id)!,{dependency:undefined,fields:undefined,records:undefined,metrics:undefined,notice:undefined,checklist:undefined,...changes});
-    replace('dispatch',{description:'Monitor unassigned accepted and ready orders and assign eligible riders.',extra:<DispatchQueue/>});
+    replace('dispatch',{description:'Configure city-level automatic dispatch, monitor offers and manually assign unassigned orders.',extra:<DispatchQueue/>});
     replace('payments',{description:'Browse actual server payment intents; review eligible full refunds.',extra:<PaymentMonitor/>});
     replace('refunds',{description:'Review captured payment exceptions and submit eligible full refunds.',extra:<PaymentMonitor reviewOnly/>});
     replace('settlements',{title:'Settlement records',description:'Filter delivered-order amounts and record verified external transfers.',extra:<SettlementPanel/>});
     replace('verification',{description:'Review restaurant documents, rider verification and pre-pickup release requests.',extra:<ReviewsPanel/>});
     replace('risk',{title:'Order exception review',description:'Investigate stuck orders with audited case decisions. No automated fraud scoring.',extra:<OrderCases/>});
     replace('audit',{description:'Search server audit history within a date window and export the current page.',extra:<AuditPanel/>});
+    replace('support-automation',{title:'Support triage',description:'Route support tickets to human review queues and monitor internal response targets.',links:[{to:'/support',label:'Open support queues'}]});
     replace('reports',{description:'Filter actual order records by period and export the current page.',extra:<ReportsPanel/>});
     modules.push({id:'order-cases',category:'Operations',title:'Order exception cases',icon:'support',description:'Review delivery-code and non-delivery cases without bypassing verification.',extra:<OrderCases/>},
       {id:'privacy',category:'Risk & governance',title:'Privacy request queue',icon:'shield',description:'Track customer privacy requests and their linked support tickets.',extra:<PrivacyPanel/>},

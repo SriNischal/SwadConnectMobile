@@ -1,3 +1,4 @@
+import {DispatchAvailability} from '../components/DispatchAvailability';
 import {useState} from 'react';
 import { CONNECTED, connected } from '../services/connected';
 import { Link } from 'react-router-dom';
@@ -50,6 +51,7 @@ export default function Home() {
       </div>
       {error&&<p role="alert" className="rider-field-error">{error}</p>}{CONNECTED&&!verified&&<Link className="btn alt sm" to="/tools/documents">Request verification</Link>}
     </section>
+    {CONNECTED&&<DispatchAvailability online={s.online} city={s.p.city}/>}
     {hasJobs&&work}
     <section className="rider-overview" aria-label="Today's overview">
       <RiderSection title={CONNECTED?"Recent overview":"Today's overview"} actions={<Link className="link" to="/earnings">Earnings <RiderIcon name="chevron"/></Link>}/>

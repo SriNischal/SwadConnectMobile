@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, useToast } from '@swad/ui';
+import { Modal, useToast, useIntegrationStatus } from '@swad/ui';
+import {connected} from '../services/connected';
 import { closestDemoLocality, INDIA_CITIES, knownLocation, locationLabel, searchLocalDirectory } from '../data/locations';
 import { useCustomer } from '../store/useCustomerStore';
 import type { Address, DeliveryLocation } from '../types';
@@ -34,6 +35,17 @@ export function LocationModal({ onClose, startAdding=false }: { onClose: () => v
   const [f,setF]=useState<Draft>({...s.deliveryLocation,label:'Home',line:''});
   const mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+  const integrations=useIntegrationStatus(connected);
+  const serverPlaces=!!integrations?.places&&connected.signedIn&&!hasPlacesKey;
+  const [suggestions,setSuggestions]=useState<{placeId:string;description:string}[]>([]);
+  const [searchError,setSearchError]=useState('');
+  const token=useRef(crypto.randomUUID?.().replace(/-/g,'')??Math.random().toString(36).slice(2)+Date.now().toString(36));
+  useEffect(()=>{
+    setSuggestions([]);setSearchError('');
+    if(!serverPlaces||query.trim().length<3||adding)return;
+    const abort=new AbortController();const t=setTimeout(()=>{void connected.request<{suggestions:{placeId:string;description:string}[]}>('/maps/autocomplete',{query:query.trim(),session_token:token.current},abort.signal).then(r=>{if(!abort.signal.aborted)setSuggestions(r.suggestions);}).catch(e=>{if(!abort.signal.aborted)setSearchError('Live address search unavailable; use manual entry or sample areas.');});},350);
+    return()=>{clearTimeout(t);abort.abort();};
+  },[serverPlaces,query,adding]);
   const results=useMemo(()=>searchLocalDirectory(query,s.city),[query,s.city]);
 
   const openForm=useCallback((location:DeliveryLocation,formattedAddress?:string)=>{
@@ -49,6 +61,9 @@ export function LocationModal({ onClose, startAdding=false }: { onClose: () => v
     try {
       const point=await getDeviceLocation();
       if(!mounted.current) return;
+      if(serverPlaces){
+        try{const value=await connected.request<ResolvedLocation>('/maps/reverse',point);if(mounted.current)openForm(value.location,value.formattedAddress);return;}catch{/* Manual fallback */}
+      }
       if(hasPlacesKey) {
         try {
           const result=await reverseLocation(point);
@@ -134,10 +149,12 @@ export function LocationModal({ onClose, startAdding=false }: { onClose: () => v
           </button>
           {message&&<p className="m location-status" role="status">{message}</p>}
           {hasPlacesKey&&<PlacesSearch onSelect={onPlace}/>}
-          <div className="location-search">
+          {!hasPlacesKey&&<div className="location-search">
             <label className="lab" htmlFor="location-search">{hasPlacesKey?'Search sample areas and cities':'Search city or area'}</label>
             <div className="location-search-input"><Icon name="search"/><input id="location-search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="e.g. Benz Circle, Hyderabad, Mumbai" autoComplete="off"/></div>
-          </div>
+          </div>}
+          {serverPlaces&&suggestions.length>0&&<div className="location-results"><h3>Matching addresses</h3>{suggestions.map(x=><button key={x.placeId} className="opt location-result" disabled={busy} onClick={()=>{setBusy(true);setSearchError('');void connected.request<ResolvedLocation>('/maps/place',{place_id:x.placeId,session_token:token.current}).then(onPlace).catch(e=>setSearchError(e.message)).finally(()=>{setBusy(false);token.current=crypto.randomUUID?.().replace(/-/g,'')??Math.random().toString(36).slice(2)+Date.now().toString(36);});}}><Icon name="pin"/><span className="g">{x.description}</span><Icon name="chevronR"/></button>)}<p className="m" style={{textAlign:'right',fontWeight:500}}>Google Maps</p></div>}
+          {searchError&&<p className="m" role="status">{searchError}</p>}
           {!query&&<div className="saved-addresses-list">
             <div className="head"><h3><Icon name="bookmark"/> Saved addresses</h3><button className="link" onClick={()=>openForm(s.deliveryLocation)}>+ Add new</button></div>
             {s.addresses.length===0&&<p className="m">Save your first delivery address.</p>}
@@ -157,7 +174,7 @@ export function LocationModal({ onClose, startAdding=false }: { onClose: () => v
             ):<p className="m">No match in the sample directory. Enter your complete address below.</p>}
           </div>
           <button className="btn alt location-manual" onClick={()=>openForm(query?{city:'',area:query}:s.deliveryLocation)}>+ Enter address manually</button>
-          {!hasPlacesKey&&<p className="m location-note">Sample directory and manual entry are available. Live India-wide autocomplete can be enabled with Google Places.</p>}
+          {!hasPlacesKey&&!serverPlaces&&<p className="m location-note">Sample directory and manual entry are available. Live India-wide autocomplete can be enabled with Google Places.</p>}
         </div>
       )}
     </Modal>

@@ -1,5 +1,5 @@
 import { useEffect,useRef,useState } from 'react';
-import { canUseDeviceLocation,watchDevicePosition,type ConnectedClient } from '@swad/shared';
+import { canUseDeviceLocation,watchDevicePosition,isNativeMobile,onNativeAppState,type ConnectedClient } from '@swad/shared';
 
 export type Point={lat:number;lng:number};
 type Tracking={orderId:number;status:string;stage:string;location:(Point&{accuracy:number;recordedAt:number})|null;pickup:Point|null;dropoff:Point|null;routeEnabled?:boolean};
@@ -53,11 +53,11 @@ function GoogleMap({browserKey,tracking,route}:{browserKey:string;tracking:Track
  return <><div ref={root} style={{width:'100%',minHeight:'15rem',height:'clamp(15rem,42vw,26rem)',borderRadius:'var(--radius)',overflow:'hidden',background:'var(--panel2)'}} aria-label="Map of kitchen, delivery address and shared rider location"/>{error&&<p role="alert" className="sc-feature-error">{error}</p>}</>;
 }
 export function LiveOrderTracking({client,orderId,browserKey}:{client:ConnectedClient;orderId:number;browserKey?:string}){
- const [data,setData]=useState<Tracking|null>(null);const [route,setRoute]=useState<RouteData|null>(null);const [error,setError]=useState('');const [routeError,setRouteError]=useState('');const lastRoute=useRef(0);
+ const [data,setData]=useState<Tracking|null>(null);const [route,setRoute]=useState<RouteData|null>(null);const [error,setError]=useState('');const [routeError,setRouteError]=useState('');const lastRoute=useRef(0);const lastStage=useRef("");
  useEffect(()=>{if(!client.enabled)return;let active=true,running=false;setData(null);setRoute(null);lastRoute.current=0;
   const tick=async()=>{if(running||!active)return;running=true;try{
-   const t=await client.request<Tracking>('/tracking/'+orderId);if(!active)return;setData(t);setError('');
-   if(!t.location){setRoute(null);setRouteError('');}
+   const t=await client.request<Tracking>('/tracking/'+orderId);if(!active)return;setData(t);setError('');if(lastStage.current!==t.stage){lastStage.current=t.stage;lastRoute.current=0;setRoute(null);}
+   if(!t.location||t.location.accuracy>200){setRoute(null);setRouteError('');}
    else if(t.routeEnabled&&Date.now()-lastRoute.current>45000){lastRoute.current=Date.now();try{const r=await client.request<RouteData>('/tracking/'+orderId+'/route');if(active){setRoute(r);setRouteError('');}}catch(e){if(active){setRoute(null);setRouteError(e instanceof Error?e.message:'Route unavailable');}}}
   }catch(e){if(active){setData(null);setRoute(null);setError(e instanceof Error?e.message:'Tracking unavailable');}}finally{running=false;}};
   void tick();let lastTick=Date.now();
@@ -69,7 +69,7 @@ export function LiveOrderTracking({client,orderId,browserKey}:{client:ConnectedC
  return <section className="sc-feature-panel"><div className="head"><h2>Live delivery tracking</h2><span className="tag">{data?.location?'GPS shared':closed?'Delivery closed':'Waiting for location'}</span></div>
  {data?.location?<p className="m">Last location: {new Date(data.location.recordedAt).toLocaleTimeString()} · accuracy ±{Math.round(data.location.accuracy)} m</p>:<p className="m">{closed?'Location sharing has ended.':'The rider can choose to share GPS during an active delivery. No simulated position is shown.'}</p>}
  {browserKey&&data&&!closed&&(data.pickup||data.dropoff||data.location)?<GoogleMap browserKey={browserKey} tracking={data} route={route}/>:data&&!closed?<p className="m">{browserKey?'Waiting for mapped coordinates.':'Google Maps browser key not configured; order status and GPS freshness still work.'}</p>:null}
- {route&&<p><b>{route.distanceMeters!=null?(route.distanceMeters/1000).toFixed(1)+' km ':''}</b>{route.duration?' · about '+Math.ceil(Number(route.duration.replace('s',''))/60)+' min by road':''}</p>}
+ {route&&<p><b>{route.distanceMeters!=null?(route.distanceMeters/1000).toFixed(1)+' km ':''}</b>{route.duration?' · about '+Math.ceil(Number(route.duration.replace('s',''))/60)+' min to '+(data?.stage==='picked'||data?.stage==='atCust'?'delivery address':'restaurant'):''}</p>}
  {routeError&&<p className="m">{routeError}</p>}{error&&<p role="alert" className="sc-feature-error">{error}</p>}</section>;
 }
 export function RiderLocationShare({client,orderId,destination}:{client:ConnectedClient;orderId:number;destination:string}){
@@ -78,14 +78,22 @@ export function RiderLocationShare({client,orderId,destination}:{client:Connecte
  useEffect(()=>{
   if(!sharing||!client.enabled)return;
   if(!canUseDeviceLocation()){setStatus('Location sharing requires HTTPS or localhost and GPS permission.');setSharing(false);return;}
-  let active=true;let sent=0;
-  let stopWatch:(()=>void)|undefined;
-  void watchDevicePosition(p=>{
-   if(!active||document.hidden||inFlight.current||Date.now()-sent<5000)return;
-   sent=Date.now();const request=client.request<{accepted:boolean;recordedAt?:number}>('/rider/location',{order_id:orderId,lat:p.coords.latitude,lng:p.coords.longitude,accuracy:p.coords.accuracy});
-   inFlight.current=request;void request.then(result=>{if(active&&result.accepted){setLast(result.recordedAt??Date.now());setStatus('Sharing location with the customer and operations.');}}).catch(e=>{if(active)setStatus(e instanceof Error?e.message:'Location update failed');}).finally(()=>{if(inFlight.current===request)inFlight.current=null;});
-  },e=>{if(active){setStatus(e.code===1?'Location permission was denied.':'GPS unavailable; retry when you have a position.');if(e.code===1)setSharing(false);}}, {enableHighAccuracy:true,timeout:15000,maximumAge:5000}).then(stop=>{if(active)stopWatch=stop;else stop();});
-  return()=>{active=false;stopWatch?.();void Promise.resolve(inFlight.current).catch(()=>{}).then(()=>client.request('/rider/location/'+orderId+'/stop',{})).catch(()=>{});};
+  let active=true;let sent=0;let shareId:string|undefined;let stopWatch:(()=>void)|undefined;
+  const stopSharing=()=>{if(document.hidden)setSharing(false);};
+  document.addEventListener('visibilitychange',stopSharing);
+  const stopNative=isNativeMobile()?onNativeAppState(active=>{if(!active)setSharing(false);}):()=>{};
+  const start=client.request<{shareId:string}>('/rider/location/'+orderId+'/start',{});
+  void start.then(async result=>{
+   shareId=result.shareId;
+   if(!active)return;
+   const stop=await watchDevicePosition(p=>{
+    if(!active||document.hidden||inFlight.current||Date.now()-sent<5000)return;
+    sent=Date.now();const request=client.request<{accepted:boolean;recordedAt?:number}>('/rider/location',{order_id:orderId,share_id:shareId,observed_at:Math.round(p.timestamp),lat:p.coords.latitude,lng:p.coords.longitude,accuracy:p.coords.accuracy});
+    inFlight.current=request;void request.then(result=>{if(active&&result.accepted){setLast(result.recordedAt??Date.now());setStatus('Sharing location with the customer and operations.');}}).catch(e=>{if(active)setStatus(e instanceof Error?e.message:'Location update failed');}).finally(()=>{if(inFlight.current===request)inFlight.current=null;});
+   },e=>{if(active){setStatus(e.code===1?'Location permission was denied.':'GPS unavailable; retry when you have a position.');if(e.code===1)setSharing(false);}}, {enableHighAccuracy:true,timeout:15000,maximumAge:5000});
+   if(active)stopWatch=stop;else stop();
+  }).catch(e=>{if(active){setStatus(e instanceof Error?e.message:'Unable to start sharing');setSharing(false);}});
+  return()=>{active=false;document.removeEventListener('visibilitychange',stopSharing);stopNative();stopWatch?.();void start.then(r=>client.request('/rider/location/'+orderId+'/stop',{share_id:r.shareId})).catch(()=>{});};
  },[sharing,client,orderId]);
- return <section className="sc-feature-panel" style={{marginBottom:'var(--space)'}}><div className="head"><h2>Location sharing</h2><span className="tag">{sharing?'On':'Off'}</span></div><p className="m">Share your location only while completing this delivery. Keep the app open; background tracking is not guaranteed. Stop sharing whenever needed.</p><div className="sc-feature-actions"><button className="btn alt" onClick={()=>{setSharing(v=>!v);setStatus(sharing?'Location sharing stopped.':'Requesting location permission…');}}>{sharing?'Stop sharing':'Share live location'}</button>{destination&&<a className="btn alt" href={'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(destination)} target="_blank" rel="noreferrer">Open navigation</a>}</div>{status&&<p role="status">{status}</p>}{sharing&&last&&<small>Last sent at {new Date(last).toLocaleTimeString()}</small>}</section>;
+ return <section className="sc-feature-panel" style={{marginBottom:'var(--space)'}}><div className="head"><h2>Location sharing</h2><span className="tag">{sharing?'On':'Off'}</span></div><p className="m">Share your location only while completing this delivery. Keep this screen open; sharing stops when the app goes into the background. Stale positions expire automatically. Stop sharing whenever needed.</p><div className="sc-feature-actions"><button className="btn alt" onClick={()=>{setSharing(v=>!v);setStatus(sharing?'Location sharing stopped.':'Requesting location permission…');}}>{sharing?'Stop sharing':'Share live location'}</button>{destination&&<a className="btn alt" href={'https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(destination)} target="_blank" rel="noreferrer">Open navigation</a>}</div>{status&&<p role="status">{status}</p>}{sharing&&last&&<small>Last sent at {new Date(last).toLocaleTimeString()}</small>}</section>;
 }

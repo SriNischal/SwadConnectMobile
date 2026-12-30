@@ -1,5 +1,6 @@
 import { CONNECTED, connected } from '../services/connected';
-import { payOnline } from '../services/payment.service';
+import { payOnline, checkPayment, PaymentPendingError } from '../services/payment.service';
+import {Capacitor} from '@capacitor/core';
 import { useIntegrationStatus } from '@swad/ui';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -59,6 +60,10 @@ export default function Checkout() {
   const [customTip, setCustomTip] = useState('');
   const [couponError,setCouponError]=useState('');
   const [placeError,setPlaceError]=useState('');
+  const [pendingPayment,setPendingPayment]=useState<string|null>(null);
+  const [checkingPayment,setCheckingPayment]=useState(false);
+  const pendingCart=useRef('');
+  const onlineAvailable=!!integrations?.payments&&(!Capacitor.isNativePlatform()||integrations.paymentMode!=='live'||!!integrations.mobilePayments);
 
   const r = restaurantById(s.cart.restaurantId ?? '');
   const [quoted,setQuoted]=useState<{bill:Bill;lines:CartLine[];key:string}|null>(null);
@@ -114,8 +119,27 @@ export default function Checkout() {
     toast(`${code} applied. You save ${inr(couponDiscount(s, code))}`);
   };
 
+  const recoverPayment=async()=>{
+    if(!pendingPayment||checkingPayment)return;
+    setCheckingPayment(true);
+    try{
+      const p=await checkPayment(pendingPayment);
+      if(p.status==='completed'&&p.orderId){
+        // Do not clear a cart the customer may have changed while away.
+        await connected.refresh(true).catch(()=>{});
+        const latest=useCustomer.getState();
+        if(pendingCart.current===JSON.stringify([latest.cart.restaurantId,latest.cart.lines])){latest.clearCart();latest.applyCoupon(null);latest.setTip(0);}
+        try{sessionStorage.removeItem('swad_checkout_retry');}catch{}
+        nav('/orders/'+p.orderId);toast('Payment confirmed');return;
+      }
+      setPlaceError(p.status==='pending'?(p.canCheckout?'No captured payment found. If you still wish to pay, retry this same checkout.':'Payment is still being checked. Do not pay again.'):'Payment status: '+p.status.replace(/_/g,' ')+'. Check payment history or contact support.');
+      if(p.status==='pending'&&p.canCheckout)setPendingPayment(null);
+    }catch(e){setPlaceError(e instanceof Error?e.message:'Unable to verify payment status');}
+    finally{setCheckingPayment(false);}
+  };
+
   const place = async () => {
-    if(placing||CONNECTED&&!validQuote)return;
+    if(placing||pendingPayment||CONNECTED&&!validQuote)return;
     if (!addr) return toast('Add a delivery address for this location');
     if (!serviceable) return toast('This restaurant cannot deliver to the selected address. Change location.');
     if (payment === 'wallet' && s.wallet < bill.total) {setPlaceError('Not enough Swad Money. Pick another method or add money.');document.getElementById('bill-details')?.scrollIntoView({block:'start'});return;}
@@ -134,13 +158,13 @@ export default function Checkout() {
         sessionStorage.removeItem('swad_checkout_retry');s.clearCart();s.applyCoupon(null);s.setTip(0);
         toast('Booking saved — no payment taken');nav('/account/services/schedule');return;
       }else if(CONNECTED&&payment==='online'){
-        id=await payOnline({...JSON.parse(requestBody),payment:'online',instructions,note:note.trim(),expected_total:bill.total,idempotency:nonce.current.id});
-        await connected.refresh(true);
+        id=await payOnline({...JSON.parse(requestBody),payment:'online',instructions,note:note.trim(),expected_total:bill.total,idempotency:nonce.current.id},!!integrations?.mobilePayments);
+        await connected.refresh(true).catch(()=>{});
         const latest=useCustomer.getState();
         if(JSON.stringify(latest.cart.lines)===JSON.stringify(s.cart.lines)&&latest.cart.restaurantId===s.cart.restaurantId){latest.clearCart();latest.applyCoupon(null);latest.setTip(0);}
       }else id=await s.placeOrder({payment,instructions,note:note.trim(),scheduledFor:mode==='schedule'?slot:undefined,expectedTotal:bill.total,idempotency:nonce.current.id});
     }
-    catch(error){setPlaceError(error instanceof Error?error.message:'Unable to place order');if(CONNECTED)setQuoteVersion(v=>v+1);return;}
+    catch(error){if(error instanceof PaymentPendingError){pendingCart.current=JSON.stringify([s.cart.restaurantId,s.cart.lines]);setPendingPayment(error.paymentId);}setPlaceError(error instanceof Error?error.message:'Unable to place order');if(CONNECTED)setQuoteVersion(v=>v+1);return;}
     finally{setPlacing(false);}
     if(CONNECTED)sessionStorage.removeItem('swad_checkout_retry');
     toast(mode === 'schedule' ? 'Order scheduled' : 'Order placed');
@@ -299,7 +323,7 @@ export default function Checkout() {
 
           <section className="card payment-card">
             <SectionHeading title="Pay with" icon="wallet"/>
-            {CONNECTED&&<label className={`opt${payment==='online'?' on':''}`}><input type="radio" name="pay" checked={payment==='online'} disabled={mode==='schedule'||!integrations?.payments||placing} style={{width:'auto'}} onChange={()=>{setPayment('online');setPlaceError('');}}/><span className="g"><b>Online payment</b><span className="m" style={{display:'block'}}>{integrations?.payments?'Pay securely through Razorpay · UPI, card or supported methods':'Configure Razorpay to enable online checkout'}</span></span></label>}
+            {CONNECTED&&<label className={`opt${payment==='online'?' on':''}`}><input type="radio" name="pay" checked={payment==='online'} disabled={mode==='schedule'||!onlineAvailable||placing||!!pendingPayment} style={{width:'auto'}} onChange={()=>{setPayment('online');setPlaceError('');}}/><span className="g"><b>Online payment</b><span className="m" style={{display:'block'}}>{onlineAvailable?(integrations?.paymentMode==='test'?'Razorpay test mode · no real payment':'Pay securely through Razorpay · UPI, card or supported methods'):'Secure online checkout unavailable'}</span></span></label>}
             {(CONNECTED?['Pay on delivery']:['UPI', 'Cards', 'Wallet', 'Pay on delivery']).map((g) => (
               <fieldset className="payment-group" key={g}>
                 <legend className="lab">
@@ -380,7 +404,8 @@ export default function Checkout() {
             </div>
             {CONNECTED&&(!validQuote||quoteError)&&<p className={quoteError?'field-error':'m'} role={quoteError?'alert':'status'}>{quoteError||'Confirming prices with the backend…'} {quoteError&&<button className="link" onClick={()=>setQuoteVersion(v=>v+1)}>Retry quote</button>}</p>}
             {placeError&&<p className="field-error" role="alert">{placeError}</p>}
-            <CheckoutAction total={bill.total} label={mode==='schedule'?(CONNECTED?'Save booking':'Schedule order'):payment==='online'?'Pay securely':t('placeOrder')} onPlace={place} disabled={!serviceable||placing||(CONNECTED&&!validQuote)||(CONNECTED&&payment==='online'&&!integrations?.payments)}/>
+            {pendingPayment&&<div className="banner"><button className="btn alt" disabled={checkingPayment} onClick={()=>void recoverPayment()}>{checkingPayment?'Checking…':'Check payment status'}</button><p><Link to="/account/services/payments">Online payment history</Link></p></div>}
+            <CheckoutAction total={bill.total} label={mode==='schedule'?(CONNECTED?'Save booking':'Schedule order'):payment==='online'?'Pay securely':t('placeOrder')} onPlace={place} disabled={!serviceable||placing||!!pendingPayment||(CONNECTED&&!validQuote)||(CONNECTED&&payment==='online'&&!onlineAvailable)}/>
             <p className="m checkout-cancel-note">
               {CONNECTED?'Cancel before the kitchen accepts. Review your address and confirmed bill before placing the order.':<>Free cancellation within 60 seconds. Review the {r.pureVeg ? '' : 'dish types and '}address before you pay.</>}
             </p>

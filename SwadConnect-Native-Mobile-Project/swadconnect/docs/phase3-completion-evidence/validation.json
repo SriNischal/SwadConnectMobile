@@ -1,0 +1,96 @@
+{
+  "validation_date": "2026-12-29",
+  "source_baseline": "SwadConnect-Phase-2-Production-Infrastructure-Project.zip",
+  "postgresql": "17.12",
+  "postgis": "3.5.2",
+  "redis": "local isolated test instance",
+  "backend_regression": {
+    "full_suite": {
+      "collected": 133,
+      "passed": 132,
+      "failed": 1,
+      "failure": "Support test helper argument status was used for query parameter rather than HTTP status; application returned HTTP 200 with correct data."
+    },
+    "corrected_targeted_suite": {
+      "collected": 7,
+      "passed": 7,
+      "failed": 0
+    },
+    "distinct_verified_tests": 133,
+    "not_passed_after_retest": 0,
+    "note": "Production application code was not changed between this full run and corrected test rerun; only test fixture argument fixed. No rerun of the entire suite after this test-only correction."
+  },
+  "typescript_checks": {
+    "admin": "pass",
+    "partner": "pass",
+    "rider": "pass",
+    "customer": "pass"
+  },
+  "production_builds": {
+    "admin": "pass",
+    "partner": "pass",
+    "rider": "pass",
+    "customer": "pass"
+  },
+  "controlled_runtime_migration": "pass, schema versions and restricted role checked",
+  "browser": {
+    "engine": "headless Chromium",
+    "cases": [
+      {
+        "role": "admin",
+        "status": "PASS",
+        "widths": [
+          320,
+          390,
+          768,
+          1440
+        ]
+      },
+      {
+        "role": "partner",
+        "status": "PASS",
+        "widths": [
+          320,
+          390,
+          768,
+          1440
+        ]
+      },
+      {
+        "role": "rider",
+        "status": "PASS",
+        "widths": [
+          320,
+          390,
+          768,
+          1440
+        ]
+      },
+      {
+        "role": "customer",
+        "status": "PASS",
+        "widths": [
+          320,
+          390,
+          768,
+          1440
+        ]
+      }
+    ],
+    "initial_admin_selector_failure": "Resolved by using modal-scoped role selector; admin retest passed.",
+    "scenarios": {
+      "admin": "dispatch policy save, queue/SLA filter and routing modal save",
+      "partner": "actual promotion performance and time-period filter",
+      "rider": "consented synthetic GPS, real background worker automatic offer, acceptance and pre-acceptance address privacy",
+      "customer": "authenticated home/catalogue smoke"
+    },
+    "note": "No horizontal document overflow or JavaScript page errors detected in the checked screens/sizes. Not exhaustive browser/physical-device testing."
+  },
+  "not_tested": [
+    "live provider transactions",
+    "cloud deployment",
+    "real mobile APK/iOS install",
+    "20M-user capacity",
+    "native permissions on real devices"
+  ]
+}

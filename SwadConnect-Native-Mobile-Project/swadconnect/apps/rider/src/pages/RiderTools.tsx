@@ -28,7 +28,7 @@ export default function RiderTools(){
     replace('cash',{description:'Submit collection receipts and review the cash ledger.',extra:<><CashReconciliation client={connected} balance={s.cash}/><RiderCashLedger/></>});
     replace('payout',{description:'Request secure banking onboarding and review recorded settlement history.',notice:'Bank KYC and real transfers are not connected. Never enter bank account numbers or credentials.',links:[{to:'/help?topic=Banking%20onboarding',label:'Request banking onboarding'},{to:'/earnings',label:'Earnings history'}]});
     replace('performance',{description:'Review actual delivery pay and export a page of history.',extra:<RiderEarnings/>});
-    replace('documents',{description:'Request and track an offline eligibility review without uploading sensitive documents.',extra:<RiderVerification/>});
+    replace('documents',{description:'Submit required redacted documents securely and track authorized eligibility review.',extra:<RiderVerification/>});
     replace('safety',{description:'Direct emergency dialling and non-urgent support intake.',extra:<RiderSafety/>});
     modules.push({id:'notifications',category:'Profile & safety',title:'Notification inbox',icon:'bell',description:'View server-recorded delivery and support updates.',extra:<RiderNotifications/>});
     modules.push({id:'shifts',category:'Money & performance',title:'Availability history',icon:'clock',description:'Track online sessions and recent shift history.',extra:<RiderShifts/>});

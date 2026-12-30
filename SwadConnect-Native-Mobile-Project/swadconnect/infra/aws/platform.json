@@ -1,0 +1,5424 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Transform": "AWS::LanguageExtensions",
+  "Description": "SwadConnect Phase 2 private multi-AZ cloud platform. Review costs before deployment.",
+  "Parameters": {
+    "Environment": {
+      "Type": "String",
+      "AllowedValues": [
+        "staging",
+        "production"
+      ]
+    },
+    "NetworkOctet": {
+      "Type": "Number",
+      "Default": 80,
+      "MinValue": 0,
+      "MaxValue": 255
+    },
+    "HostedZoneId": {
+      "Type": "AWS::Route53::HostedZone::Id"
+    },
+    "CustomerHost": {
+      "Type": "String",
+      "AllowedPattern": "[a-z0-9][a-z0-9.-]+\\.[a-z]{2,}"
+    },
+    "PartnerHost": {
+      "Type": "String",
+      "AllowedPattern": "[a-z0-9][a-z0-9.-]+\\.[a-z]{2,}"
+    },
+    "RiderHost": {
+      "Type": "String",
+      "AllowedPattern": "[a-z0-9][a-z0-9.-]+\\.[a-z]{2,}"
+    },
+    "AdminHost": {
+      "Type": "String",
+      "AllowedPattern": "[a-z0-9][a-z0-9.-]+\\.[a-z]{2,}"
+    },
+    "ApiHost": {
+      "Type": "String",
+      "AllowedPattern": "[a-z0-9][a-z0-9.-]+\\.[a-z]{2,}"
+    },
+    "CertificateArn": {
+      "Type": "String",
+      "AllowedPattern": "arn:aws[a-z-]*:acm:.*:certificate/.*"
+    },
+    "RuntimeSecretArn": {
+      "Type": "String",
+      "AllowedPattern": "arn:aws[a-z-]*:secretsmanager:.*:secret:.*",
+      "Description": "Existing JSON secret with persistent keys, optional providers; not actual secret values."
+    },
+    "GoogleBrowserKey": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "[a-zA-Z0-9_-]*"
+    },
+    "AlertEmail": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "(^$|[^\\s@]+@[^\\s@]+\\.[^\\s@]+)"
+    },
+    "MonthlyBudgetUSD": {
+      "Type": "Number",
+      "Default": 0,
+      "MinValue": 0,
+      "Description": "Optional account-level monthly cost alert, not a spending cap."
+    },
+    "DrVaultArn": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "(^$|arn:aws[a-z-]*:backup:.*:backup-vault:.*)",
+      "Description": "Optional pre-created destination-region AWS Backup vault ARN."
+    },
+    "MigrationImage": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "(^$|[^\\s]+@sha256:[a-f0-9]{64})"
+    },
+    "ApiImage": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "(^$|[^\\s]+@sha256:[a-f0-9]{64})"
+    },
+    "WebImage": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "(^$|[^\\s]+@sha256:[a-f0-9]{64})"
+    },
+    "Release": {
+      "Type": "String",
+      "Default": "bootstrap",
+      "AllowedPattern": "[a-zA-Z0-9._-]{1,80}"
+    },
+    "EnableServices": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ]
+    },
+    "EnablePush": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ]
+    },
+    "RequireAdminMfa": {
+      "Type": "String",
+      "Default": "true",
+      "AllowedValues": [
+        "true",
+        "false"
+      ]
+    },
+    "DbClass": {
+      "Type": "String",
+      "Default": "db.t4g.medium"
+    },
+    "DbStorage": {
+      "Type": "Number",
+      "Default": 30,
+      "MinValue": 20
+    },
+    "CacheClass": {
+      "Type": "String",
+      "Default": "cache.t4g.small"
+    },
+    "ApiMinimum": {
+      "Type": "Number",
+      "Default": 2,
+      "MinValue": 2,
+      "MaxValue": 20
+    },
+    "ApiMaximum": {
+      "Type": "Number",
+      "Default": 6,
+      "MinValue": 2,
+      "MaxValue": 50
+    },
+    "ApiCpu": {
+      "Type": "Number",
+      "Default": 512,
+      "AllowedValues": [
+        512,
+        1024,
+        2048
+      ]
+    },
+    "ApiMemory": {
+      "Type": "Number",
+      "Default": 1024,
+      "AllowedValues": [
+        1024,
+        2048,
+        4096,
+        8192
+      ]
+    },
+    "DbPoolMax": {
+      "Type": "Number",
+      "Default": 5,
+      "MinValue": 1,
+      "MaxValue": 30
+    }
+  },
+  "Rules": {
+    "ProductionMfa": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "Environment"
+          },
+          "production"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "RequireAdminMfa"
+              },
+              "true"
+            ]
+          },
+          "AssertDescription": "Production requires administrator MFA"
+        }
+      ]
+    },
+    "ServiceImages": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "EnableServices"
+          },
+          "true"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "ApiImage"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "API release digest required"
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "WebImage"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "Web release digest required"
+        }
+      ]
+    }
+  },
+  "Conditions": {
+    "Production": {
+      "Fn::Equals": [
+        {
+          "Ref": "Environment"
+        },
+        "production"
+      ]
+    },
+    "HasEmail": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "AlertEmail"
+            },
+            ""
+          ]
+        }
+      ]
+    },
+    "HasCandidate": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "MigrationImage"
+            },
+            ""
+          ]
+        }
+      ]
+    },
+    "CrossRegionBackup": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "DrVaultArn"
+            },
+            ""
+          ]
+        }
+      ]
+    },
+    "BudgetEnabled": {
+      "Fn::And": [
+        {
+          "Fn::Not": [
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "MonthlyBudgetUSD"
+                },
+                "0"
+              ]
+            }
+          ]
+        },
+        {
+          "Fn::Not": [
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "AlertEmail"
+                },
+                ""
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "Running": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableServices"
+        },
+        "true"
+      ]
+    },
+    "Push": {
+      "Fn::And": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "EnableServices"
+            },
+            "true"
+          ]
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "EnablePush"
+            },
+            "true"
+          ]
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": {
+          "Fn::Sub": "10.${NetworkOctet}.0.0/16"
+        },
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "Internet": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "InternetAttach": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "InternetGatewayId": {
+          "Ref": "Internet"
+        }
+      }
+    },
+    "PublicRoutes": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "PublicDefault": {
+      "Type": "AWS::EC2::Route",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "PublicRoutes"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {
+          "Ref": "Internet"
+        }
+      },
+      "DependsOn": "InternetAttach"
+    },
+    "Public1": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Fn::Select": [
+            0,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "CidrBlock": {
+          "Fn::Sub": "10.${NetworkOctet}.0.0/24"
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "PublicAssociation1": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "Public1"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRoutes"
+        }
+      }
+    },
+    "App1": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Fn::Select": [
+            0,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "CidrBlock": {
+          "Fn::Sub": "10.${NetworkOctet}.10.0/24"
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "AppRoutes1": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "AppAssociation1": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "App1"
+        },
+        "RouteTableId": {
+          "Ref": "AppRoutes1"
+        }
+      }
+    },
+    "Data1": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Fn::Select": [
+            0,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "CidrBlock": {
+          "Fn::Sub": "10.${NetworkOctet}.20.0/24"
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "DataRoutes1": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "DataAssociation1": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "Data1"
+        },
+        "RouteTableId": {
+          "Ref": "DataRoutes1"
+        }
+      }
+    },
+    "NatIp1": {
+      "Type": "AWS::EC2::EIP",
+      "Properties": {
+        "Domain": "vpc"
+      },
+      "DependsOn": "InternetAttach"
+    },
+    "Nat1": {
+      "Type": "AWS::EC2::NatGateway",
+      "Properties": {
+        "AllocationId": {
+          "Fn::GetAtt": [
+            "NatIp1",
+            "AllocationId"
+          ]
+        },
+        "SubnetId": {
+          "Ref": "Public1"
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "DependsOn": "InternetAttach"
+    },
+    "AppDefault1": {
+      "Type": "AWS::EC2::Route",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "AppRoutes1"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "NatGatewayId": {
+          "Ref": "Nat1"
+        }
+      }
+    },
+    "Public2": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Fn::Select": [
+            1,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "CidrBlock": {
+          "Fn::Sub": "10.${NetworkOctet}.1.0/24"
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "PublicAssociation2": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "Public2"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRoutes"
+        }
+      }
+    },
+    "App2": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Fn::Select": [
+            1,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "CidrBlock": {
+          "Fn::Sub": "10.${NetworkOctet}.11.0/24"
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "AppRoutes2": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "AppAssociation2": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "App2"
+        },
+        "RouteTableId": {
+          "Ref": "AppRoutes2"
+        }
+      }
+    },
+    "Data2": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Fn::Select": [
+            1,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "CidrBlock": {
+          "Fn::Sub": "10.${NetworkOctet}.21.0/24"
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "DataRoutes2": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "DataAssociation2": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "Data2"
+        },
+        "RouteTableId": {
+          "Ref": "DataRoutes2"
+        }
+      }
+    },
+    "NatIp2": {
+      "Type": "AWS::EC2::EIP",
+      "Properties": {
+        "Domain": "vpc"
+      },
+      "DependsOn": "InternetAttach"
+    },
+    "Nat2": {
+      "Type": "AWS::EC2::NatGateway",
+      "Properties": {
+        "AllocationId": {
+          "Fn::GetAtt": [
+            "NatIp2",
+            "AllocationId"
+          ]
+        },
+        "SubnetId": {
+          "Ref": "Public2"
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "DependsOn": "InternetAttach"
+    },
+    "AppDefault2": {
+      "Type": "AWS::EC2::Route",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "AppRoutes2"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "NatGatewayId": {
+          "Ref": "Nat2"
+        }
+      }
+    },
+    "S3Endpoint": {
+      "Type": "AWS::EC2::VPCEndpoint",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "ServiceName": {
+          "Fn::Sub": "com.amazonaws.${AWS::Region}.s3"
+        },
+        "VpcEndpointType": "Gateway",
+        "RouteTableIds": [
+          {
+            "Ref": "AppRoutes1"
+          },
+          {
+            "Ref": "AppRoutes2"
+          }
+        ]
+      }
+    },
+    "AlbSecurity": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "GroupDescription": "Public TLS edge",
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "ServiceSecurity": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "GroupDescription": "Private ECS tasks",
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "DatabaseSecurity": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "GroupDescription": "PostgreSQL from tasks only",
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "CacheSecurity": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "GroupDescription": "Redis TLS from tasks only",
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "HttpsIngress": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "AlbSecurity"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 443,
+        "ToPort": 443,
+        "CidrIp": "0.0.0.0/0"
+      }
+    },
+    "HttpIngress": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "AlbSecurity"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 80,
+        "ToPort": 80,
+        "CidrIp": "0.0.0.0/0"
+      }
+    },
+    "ApiIngress": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "ServiceSecurity"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 8000,
+        "ToPort": 8000,
+        "SourceSecurityGroupId": {
+          "Ref": "AlbSecurity"
+        }
+      }
+    },
+    "WebIngress": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "ServiceSecurity"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 8080,
+        "ToPort": 8080,
+        "SourceSecurityGroupId": {
+          "Ref": "AlbSecurity"
+        }
+      }
+    },
+    "DbIngress": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "DatabaseSecurity"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 5432,
+        "ToPort": 5432,
+        "SourceSecurityGroupId": {
+          "Ref": "ServiceSecurity"
+        }
+      }
+    },
+    "RedisIngress": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "CacheSecurity"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 6379,
+        "ToPort": 6379,
+        "SourceSecurityGroupId": {
+          "Ref": "ServiceSecurity"
+        }
+      }
+    },
+    "DbSubnets": {
+      "Type": "AWS::RDS::DBSubnetGroup",
+      "Properties": {
+        "DBSubnetGroupDescription": "Private data subnets",
+        "SubnetIds": [
+          {
+            "Ref": "Data1"
+          },
+          {
+            "Ref": "Data2"
+          }
+        ]
+      }
+    },
+    "DbParameters": {
+      "Type": "AWS::RDS::DBParameterGroup",
+      "Properties": {
+        "Description": "Require encrypted PostgreSQL connections",
+        "Family": "postgres16",
+        "Parameters": {
+          "rds.force_ssl": "1",
+          "log_min_duration_statement": "-1",
+          "log_statement": "none",
+          "log_min_error_statement": "panic",
+          "log_parameter_max_length_on_error": "0"
+        }
+      }
+    },
+    "Database": {
+      "Type": "AWS::RDS::DBInstance",
+      "Properties": {
+        "DBName": "swadconnect",
+        "Engine": "postgres",
+        "EngineVersion": "16",
+        "DBInstanceClass": {
+          "Ref": "DbClass"
+        },
+        "AllocatedStorage": {
+          "Ref": "DbStorage"
+        },
+        "MaxAllocatedStorage": 1000,
+        "StorageType": "gp3",
+        "StorageEncrypted": true,
+        "PubliclyAccessible": false,
+        "DBSubnetGroupName": {
+          "Ref": "DbSubnets"
+        },
+        "VPCSecurityGroups": [
+          {
+            "Ref": "DatabaseSecurity"
+          }
+        ],
+        "DBParameterGroupName": {
+          "Ref": "DbParameters"
+        },
+        "MasterUsername": "swad_platform_admin",
+        "ManageMasterUserPassword": true,
+        "BackupRetentionPeriod": {
+          "Fn::If": [
+            "Production",
+            14,
+            7
+          ]
+        },
+        "MultiAZ": {
+          "Fn::If": [
+            "Production",
+            true,
+            false
+          ]
+        },
+        "AutoMinorVersionUpgrade": true,
+        "CopyTagsToSnapshot": true,
+        "DeletionProtection": {
+          "Fn::If": [
+            "Production",
+            true,
+            false
+          ]
+        },
+        "EnableCloudwatchLogsExports": [
+          "postgresql"
+        ],
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "DeletionPolicy": "Snapshot",
+      "UpdateReplacePolicy": "Snapshot"
+    },
+    "BackupVault": {
+      "Type": "AWS::Backup::BackupVault",
+      "Properties": {
+        "BackupVaultName": {
+          "Fn::Sub": "${AWS::StackName}-database"
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "BackupRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "backup.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup"
+          }
+        ]
+      }
+    },
+    "BackupPlan": {
+      "Type": "AWS::Backup::BackupPlan",
+      "Properties": {
+        "BackupPlan": {
+          "BackupPlanName": {
+            "Fn::Sub": "${AWS::StackName}-daily"
+          },
+          "BackupPlanRule": [
+            {
+              "RuleName": "DailyDatabase",
+              "TargetBackupVault": {
+                "Ref": "BackupVault"
+              },
+              "ScheduleExpression": "cron(0 20 * * ? *)",
+              "StartWindowMinutes": 60,
+              "CompletionWindowMinutes": 360,
+              "Lifecycle": {
+                "DeleteAfterDays": 35
+              },
+              "CopyActions": {
+                "Fn::If": [
+                  "CrossRegionBackup",
+                  [
+                    {
+                      "DestinationBackupVaultArn": {
+                        "Ref": "DrVaultArn"
+                      },
+                      "Lifecycle": {
+                        "DeleteAfterDays": 35
+                      }
+                    }
+                  ],
+                  {
+                    "Ref": "AWS::NoValue"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "BackupSelection": {
+      "Type": "AWS::Backup::BackupSelection",
+      "Properties": {
+        "BackupPlanId": {
+          "Ref": "BackupPlan"
+        },
+        "BackupSelection": {
+          "SelectionName": "SwadDatabase",
+          "IamRoleArn": {
+            "Fn::GetAtt": [
+              "BackupRole",
+              "Arn"
+            ]
+          },
+          "Resources": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:${Database}"
+            }
+          ]
+        }
+      }
+    },
+    "Budget": {
+      "Type": "AWS::Budgets::Budget",
+      "Properties": {
+        "Budget": {
+          "BudgetName": {
+            "Fn::Sub": "${AWS::StackName}-account-monthly"
+          },
+          "BudgetType": "COST",
+          "TimeUnit": "MONTHLY",
+          "BudgetLimit": {
+            "Amount": {
+              "Ref": "MonthlyBudgetUSD"
+            },
+            "Unit": "USD"
+          }
+        },
+        "NotificationsWithSubscribers": [
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "Threshold": 80,
+              "ThresholdType": "PERCENTAGE"
+            },
+            "Subscribers": [
+              {
+                "SubscriptionType": "EMAIL",
+                "Address": {
+                  "Ref": "AlertEmail"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "Condition": "BudgetEnabled"
+    },
+    "RuntimeDbSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Properties": {
+        "Description": "RuntimeDbSecret for SwadConnect",
+        "GenerateSecretString": {
+          "PasswordLength": 40,
+          "ExcludePunctuation": true
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "MigratorDbSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Properties": {
+        "Description": "MigratorDbSecret for SwadConnect",
+        "GenerateSecretString": {
+          "PasswordLength": 40,
+          "ExcludePunctuation": true
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "RedisSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Properties": {
+        "Description": "RedisSecret for SwadConnect",
+        "GenerateSecretString": {
+          "PasswordLength": 40,
+          "ExcludePunctuation": true
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "CacheSubnets": {
+      "Type": "AWS::ElastiCache::SubnetGroup",
+      "Properties": {
+        "Description": "Private Redis subnets",
+        "SubnetIds": [
+          {
+            "Ref": "Data1"
+          },
+          {
+            "Ref": "Data2"
+          }
+        ]
+      }
+    },
+    "RedisParameters": {
+      "Type": "AWS::ElastiCache::ParameterGroup",
+      "Properties": {
+        "CacheParameterGroupFamily": "redis7",
+        "Description": "Preserve auth/socket rate-limit keys; monitor memory",
+        "Properties": {
+          "maxmemory-policy": "noeviction"
+        }
+      }
+    },
+    "Cache": {
+      "Type": "AWS::ElastiCache::ReplicationGroup",
+      "Properties": {
+        "ReplicationGroupDescription": "TLS authenticated shared Redis",
+        "Engine": "redis",
+        "EngineVersion": "7.1",
+        "CacheNodeType": {
+          "Ref": "CacheClass"
+        },
+        "NumCacheClusters": 2,
+        "AutomaticFailoverEnabled": true,
+        "MultiAZEnabled": true,
+        "AtRestEncryptionEnabled": true,
+        "TransitEncryptionEnabled": true,
+        "AuthToken": {
+          "Fn::Sub": "{{resolve:secretsmanager:${RedisSecret}:SecretString}}"
+        },
+        "CacheSubnetGroupName": {
+          "Ref": "CacheSubnets"
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "CacheSecurity"
+          }
+        ],
+        "CacheParameterGroupName": {
+          "Ref": "RedisParameters"
+        },
+        "SnapshotRetentionLimit": 3,
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "Media": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "IgnorePublicAcls": true,
+          "BlockPublicPolicy": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "OldVersions",
+              "Status": "Enabled",
+              "NoncurrentVersionExpiration": {
+                "NoncurrentDays": 30
+              },
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 7
+              }
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "MediaPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "Media"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "Media",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${Media.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "ApiRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "ImageTagMutability": "IMMUTABLE",
+        "ImageScanningConfiguration": {
+          "ScanOnPush": true
+        },
+        "EncryptionConfiguration": {
+          "EncryptionType": "AES256"
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "WebRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "ImageTagMutability": "IMMUTABLE",
+        "ImageScanningConfiguration": {
+          "ScanOnPush": true
+        },
+        "EncryptionConfiguration": {
+          "EncryptionType": "AES256"
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "Cluster": {
+      "Type": "AWS::ECS::Cluster",
+      "Properties": {
+        "ClusterSettings": [
+          {
+            "Name": "containerInsights",
+            "Value": "enabled"
+          }
+        ],
+        "Configuration": {
+          "ExecuteCommandConfiguration": {
+            "Logging": "NONE"
+          }
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "ApiLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/swad/${AWS::StackName}/api"
+        },
+        "RetentionInDays": {
+          "Fn::If": [
+            "Production",
+            90,
+            30
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "WorkerLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/swad/${AWS::StackName}/worker"
+        },
+        "RetentionInDays": {
+          "Fn::If": [
+            "Production",
+            90,
+            30
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "PushLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/swad/${AWS::StackName}/push"
+        },
+        "RetentionInDays": {
+          "Fn::If": [
+            "Production",
+            90,
+            30
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "WebLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/swad/${AWS::StackName}/web"
+        },
+        "RetentionInDays": {
+          "Fn::If": [
+            "Production",
+            90,
+            30
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "MigrateLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/swad/${AWS::StackName}/migrate"
+        },
+        "RetentionInDays": {
+          "Fn::If": [
+            "Production",
+            90,
+            30
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "BootstrapLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/swad/${AWS::StackName}/bootstrap"
+        },
+        "RetentionInDays": {
+          "Fn::If": [
+            "Production",
+            90,
+            30
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "OpsLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/swad/${AWS::StackName}/ops"
+        },
+        "RetentionInDays": {
+          "Fn::If": [
+            "Production",
+            90,
+            30
+          ]
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "RuntimeExecution": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "Access",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "secretsmanager:GetSecretValue"
+                  ],
+                  "Resource": [
+                    {
+                      "Ref": "RuntimeSecretArn"
+                    },
+                    {
+                      "Ref": "RuntimeDbSecret"
+                    },
+                    {
+                      "Ref": "RedisSecret"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "MigrateExecution": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "Access",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "secretsmanager:GetSecretValue"
+                  ],
+                  "Resource": [
+                    {
+                      "Ref": "MigratorDbSecret"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "BootstrapExecution": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "Access",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "secretsmanager:GetSecretValue"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "Database",
+                        "MasterUserSecret.SecretArn"
+                      ]
+                    },
+                    {
+                      "Ref": "MigratorDbSecret"
+                    },
+                    {
+                      "Ref": "RuntimeDbSecret"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "WebExecution": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "ApiRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "Access",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${Media.Arn}/catalogue/*"
+                    },
+                    {
+                      "Fn::Sub": "${Media.Arn}/verification/*"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "WorkerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "Access",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:DeleteObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${Media.Arn}/catalogue/*"
+                    },
+                    {
+                      "Fn::Sub": "${Media.Arn}/verification/*"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "PlainRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "OpsRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "Access",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ssmmessages:CreateControlChannel",
+                    "ssmmessages:CreateDataChannel",
+                    "ssmmessages:OpenControlChannel",
+                    "ssmmessages:OpenDataChannel"
+                  ],
+                  "Resource": "*"
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "Alb": {
+      "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "Properties": {
+        "Type": "application",
+        "Scheme": "internet-facing",
+        "Subnets": [
+          {
+            "Ref": "Public1"
+          },
+          {
+            "Ref": "Public2"
+          }
+        ],
+        "SecurityGroups": [
+          {
+            "Ref": "AlbSecurity"
+          }
+        ],
+        "LoadBalancerAttributes": [
+          {
+            "Key": "idle_timeout.timeout_seconds",
+            "Value": "120"
+          },
+          {
+            "Key": "routing.http.drop_invalid_header_fields.enabled",
+            "Value": "true"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "ApiTarget": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "TargetType": "ip",
+        "Protocol": "HTTP",
+        "Port": 8000,
+        "HealthCheckPath": "/ready",
+        "HealthCheckIntervalSeconds": 20,
+        "HealthCheckTimeoutSeconds": 8,
+        "HealthyThresholdCount": 2,
+        "UnhealthyThresholdCount": 3,
+        "Matcher": {
+          "HttpCode": "200"
+        },
+        "TargetGroupAttributes": [
+          {
+            "Key": "deregistration_delay.timeout_seconds",
+            "Value": "30"
+          }
+        ]
+      }
+    },
+    "WebTarget": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "TargetType": "ip",
+        "Protocol": "HTTP",
+        "Port": 8080,
+        "HealthCheckPath": "/live",
+        "HealthCheckIntervalSeconds": 20,
+        "HealthCheckTimeoutSeconds": 8,
+        "HealthyThresholdCount": 2,
+        "UnhealthyThresholdCount": 3,
+        "Matcher": {
+          "HttpCode": "200"
+        },
+        "TargetGroupAttributes": [
+          {
+            "Key": "deregistration_delay.timeout_seconds",
+            "Value": "30"
+          }
+        ]
+      }
+    },
+    "HttpListener": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Properties": {
+        "LoadBalancerArn": {
+          "Ref": "Alb"
+        },
+        "Port": 80,
+        "Protocol": "HTTP",
+        "DefaultActions": [
+          {
+            "Type": "redirect",
+            "RedirectConfig": {
+              "Protocol": "HTTPS",
+              "Port": "443",
+              "StatusCode": "HTTP_301"
+            }
+          }
+        ]
+      }
+    },
+    "HttpsListener": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Properties": {
+        "LoadBalancerArn": {
+          "Ref": "Alb"
+        },
+        "Port": 443,
+        "Protocol": "HTTPS",
+        "Certificates": [
+          {
+            "CertificateArn": {
+              "Ref": "CertificateArn"
+            }
+          }
+        ],
+        "SslPolicy": "ELBSecurityPolicy-TLS13-1-2-2021-06",
+        "DefaultActions": [
+          {
+            "Type": "fixed-response",
+            "FixedResponseConfig": {
+              "StatusCode": "404",
+              "ContentType": "text/plain",
+              "MessageBody": "Not found"
+            }
+          }
+        ]
+      }
+    },
+    "ApiRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Ref": "HttpsListener"
+        },
+        "Priority": 10,
+        "Conditions": [
+          {
+            "Field": "path-pattern",
+            "PathPatternConfig": {
+              "Values": [
+                "/api/v1/*"
+              ]
+            }
+          },
+          {
+            "Field": "host-header",
+            "HostHeaderConfig": {
+              "Values": [
+                {
+                  "Ref": "CustomerHost"
+                },
+                {
+                  "Ref": "PartnerHost"
+                }
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "ApiTarget"
+            }
+          }
+        ]
+      }
+    },
+    "OtherWebApiRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Ref": "HttpsListener"
+        },
+        "Priority": 13,
+        "Conditions": [
+          {
+            "Field": "path-pattern",
+            "PathPatternConfig": {
+              "Values": [
+                "/api/v1/*"
+              ]
+            }
+          },
+          {
+            "Field": "host-header",
+            "HostHeaderConfig": {
+              "Values": [
+                {
+                  "Ref": "RiderHost"
+                },
+                {
+                  "Ref": "AdminHost"
+                }
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "ApiTarget"
+            }
+          }
+        ]
+      }
+    },
+    "MobileApiRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Ref": "HttpsListener"
+        },
+        "Priority": 12,
+        "Conditions": [
+          {
+            "Field": "path-pattern",
+            "PathPatternConfig": {
+              "Values": [
+                "/api/v1/*"
+              ]
+            }
+          },
+          {
+            "Field": "host-header",
+            "HostHeaderConfig": {
+              "Values": [
+                {
+                  "Ref": "ApiHost"
+                }
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "ApiTarget"
+            }
+          }
+        ]
+      }
+    },
+    "ProbeRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Ref": "HttpsListener"
+        },
+        "Priority": 11,
+        "Conditions": [
+          {
+            "Field": "path-pattern",
+            "PathPatternConfig": {
+              "Values": [
+                "/live",
+                "/ready",
+                "/version"
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "ApiTarget"
+            }
+          }
+        ]
+      }
+    },
+    "HealthRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Ref": "HttpsListener"
+        },
+        "Priority": 14,
+        "Conditions": [
+          {
+            "Field": "path-pattern",
+            "PathPatternConfig": {
+              "Values": [
+                "/health"
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "ApiTarget"
+            }
+          }
+        ]
+      }
+    },
+    "CustomerRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Ref": "HttpsListener"
+        },
+        "Priority": 20,
+        "Conditions": [
+          {
+            "Field": "host-header",
+            "HostHeaderConfig": {
+              "Values": [
+                {
+                  "Ref": "CustomerHost"
+                }
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "WebTarget"
+            }
+          }
+        ]
+      }
+    },
+    "PartnerRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Ref": "HttpsListener"
+        },
+        "Priority": 21,
+        "Conditions": [
+          {
+            "Field": "host-header",
+            "HostHeaderConfig": {
+              "Values": [
+                {
+                  "Ref": "PartnerHost"
+                }
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "WebTarget"
+            }
+          }
+        ]
+      }
+    },
+    "RiderRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Ref": "HttpsListener"
+        },
+        "Priority": 22,
+        "Conditions": [
+          {
+            "Field": "host-header",
+            "HostHeaderConfig": {
+              "Values": [
+                {
+                  "Ref": "RiderHost"
+                }
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "WebTarget"
+            }
+          }
+        ]
+      }
+    },
+    "AdminRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Ref": "HttpsListener"
+        },
+        "Priority": 23,
+        "Conditions": [
+          {
+            "Field": "host-header",
+            "HostHeaderConfig": {
+              "Values": [
+                {
+                  "Ref": "AdminHost"
+                }
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "WebTarget"
+            }
+          }
+        ]
+      }
+    },
+    "CustomerDns": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Ref": "CustomerHost"
+        },
+        "Type": "A",
+        "AliasTarget": {
+          "DNSName": {
+            "Fn::GetAtt": [
+              "Alb",
+              "DNSName"
+            ]
+          },
+          "HostedZoneId": {
+            "Fn::GetAtt": [
+              "Alb",
+              "CanonicalHostedZoneID"
+            ]
+          },
+          "EvaluateTargetHealth": true
+        }
+      }
+    },
+    "PartnerDns": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Ref": "PartnerHost"
+        },
+        "Type": "A",
+        "AliasTarget": {
+          "DNSName": {
+            "Fn::GetAtt": [
+              "Alb",
+              "DNSName"
+            ]
+          },
+          "HostedZoneId": {
+            "Fn::GetAtt": [
+              "Alb",
+              "CanonicalHostedZoneID"
+            ]
+          },
+          "EvaluateTargetHealth": true
+        }
+      }
+    },
+    "RiderDns": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Ref": "RiderHost"
+        },
+        "Type": "A",
+        "AliasTarget": {
+          "DNSName": {
+            "Fn::GetAtt": [
+              "Alb",
+              "DNSName"
+            ]
+          },
+          "HostedZoneId": {
+            "Fn::GetAtt": [
+              "Alb",
+              "CanonicalHostedZoneID"
+            ]
+          },
+          "EvaluateTargetHealth": true
+        }
+      }
+    },
+    "AdminDns": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Ref": "AdminHost"
+        },
+        "Type": "A",
+        "AliasTarget": {
+          "DNSName": {
+            "Fn::GetAtt": [
+              "Alb",
+              "DNSName"
+            ]
+          },
+          "HostedZoneId": {
+            "Fn::GetAtt": [
+              "Alb",
+              "CanonicalHostedZoneID"
+            ]
+          },
+          "EvaluateTargetHealth": true
+        }
+      }
+    },
+    "ApiDns": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Ref": "ApiHost"
+        },
+        "Type": "A",
+        "AliasTarget": {
+          "DNSName": {
+            "Fn::GetAtt": [
+              "Alb",
+              "DNSName"
+            ]
+          },
+          "HostedZoneId": {
+            "Fn::GetAtt": [
+              "Alb",
+              "CanonicalHostedZoneID"
+            ]
+          },
+          "EvaluateTargetHealth": true
+        }
+      }
+    },
+    "Waf": {
+      "Type": "AWS::WAFv2::WebACL",
+      "Properties": {
+        "Scope": "REGIONAL",
+        "DefaultAction": {
+          "Allow": {}
+        },
+        "VisibilityConfig": {
+          "CloudWatchMetricsEnabled": true,
+          "SampledRequestsEnabled": false,
+          "MetricName": "SwadEdge"
+        },
+        "Rules": [
+          {
+            "Name": "IPRate",
+            "Priority": 0,
+            "Action": {
+              "Block": {}
+            },
+            "Statement": {
+              "RateBasedStatement": {
+                "Limit": 2000,
+                "AggregateKeyType": "IP"
+              }
+            },
+            "VisibilityConfig": {
+              "CloudWatchMetricsEnabled": true,
+              "SampledRequestsEnabled": false,
+              "MetricName": "IPRate"
+            }
+          },
+          {
+            "Name": "Core",
+            "Priority": 1,
+            "OverrideAction": {
+              "None": {}
+            },
+            "Statement": {
+              "ManagedRuleGroupStatement": {
+                "VendorName": "AWS",
+                "Name": "AWSManagedRulesCommonRuleSet",
+                "RuleActionOverrides": [
+                  {
+                    "Name": "SizeRestrictions_BODY",
+                    "ActionToUse": {
+                      "Count": {}
+                    }
+                  }
+                ]
+              }
+            },
+            "VisibilityConfig": {
+              "CloudWatchMetricsEnabled": true,
+              "SampledRequestsEnabled": false,
+              "MetricName": "Core"
+            }
+          },
+          {
+            "Name": "KnownBadInputs",
+            "Priority": 2,
+            "OverrideAction": {
+              "None": {}
+            },
+            "Statement": {
+              "ManagedRuleGroupStatement": {
+                "VendorName": "AWS",
+                "Name": "AWSManagedRulesKnownBadInputsRuleSet"
+              }
+            },
+            "VisibilityConfig": {
+              "CloudWatchMetricsEnabled": true,
+              "SampledRequestsEnabled": false,
+              "MetricName": "KnownBadInputs"
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "WafAssociation": {
+      "Type": "AWS::WAFv2::WebACLAssociation",
+      "Properties": {
+        "ResourceArn": {
+          "Ref": "Alb"
+        },
+        "WebACLArn": {
+          "Fn::GetAtt": [
+            "Waf",
+            "Arn"
+          ]
+        }
+      }
+    },
+    "MediaGate": {
+      "Type": "AWS::CloudFront::Function",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-media-gate"
+        },
+        "AutoPublish": true,
+        "FunctionConfig": {
+          "Comment": "Allow only read-only public photo paths",
+          "Runtime": "cloudfront-js-2.0"
+        },
+        "FunctionCode": "function handler(event){var r=event.request; if((r.method==='GET'||r.method==='HEAD')&&/^\\/api\\/v1\\/(food\\/[a-z0-9-]+\\.webp|catalogue-images\\/[a-f0-9]{32})$/.test(r.uri)) return r; return {statusCode:403,statusDescription:'Forbidden'};}"
+      }
+    },
+    "MediaCache": {
+      "Type": "AWS::CloudFront::CachePolicy",
+      "Properties": {
+        "CachePolicyConfig": {
+          "Name": {
+            "Fn::Sub": "${AWS::StackName}-public-media"
+          },
+          "DefaultTTL": 0,
+          "MinTTL": 0,
+          "MaxTTL": 86400,
+          "ParametersInCacheKeyAndForwardedToOrigin": {
+            "EnableAcceptEncodingGzip": true,
+            "EnableAcceptEncodingBrotli": true,
+            "CookiesConfig": {
+              "CookieBehavior": "none"
+            },
+            "HeadersConfig": {
+              "HeaderBehavior": "none"
+            },
+            "QueryStringsConfig": {
+              "QueryStringBehavior": "none"
+            }
+          }
+        }
+      }
+    },
+    "PublicMediaCdn": {
+      "Type": "AWS::CloudFront::Distribution",
+      "Properties": {
+        "DistributionConfig": {
+          "Enabled": true,
+          "HttpVersion": "http2and3",
+          "IPV6Enabled": true,
+          "Origins": [
+            {
+              "Id": "MediaApi",
+              "DomainName": {
+                "Ref": "ApiHost"
+              },
+              "CustomOriginConfig": {
+                "OriginProtocolPolicy": "https-only",
+                "OriginSSLProtocols": [
+                  "TLSv1.2"
+                ],
+                "HTTPSPort": 443,
+                "HTTPPort": 80
+              }
+            }
+          ],
+          "DefaultCacheBehavior": {
+            "TargetOriginId": "MediaApi",
+            "ViewerProtocolPolicy": "redirect-to-https",
+            "AllowedMethods": [
+              "GET",
+              "HEAD"
+            ],
+            "CachedMethods": [
+              "GET",
+              "HEAD"
+            ],
+            "Compress": true,
+            "CachePolicyId": {
+              "Ref": "MediaCache"
+            },
+            "FunctionAssociations": [
+              {
+                "EventType": "viewer-request",
+                "FunctionARN": {
+                  "Fn::GetAtt": [
+                    "MediaGate",
+                    "FunctionARN"
+                  ]
+                }
+              }
+            ]
+          },
+          "PriceClass": "PriceClass_200",
+          "ViewerCertificate": {
+            "CloudFrontDefaultCertificate": true
+          }
+        }
+      },
+      "DependsOn": "ApiDns"
+    },
+    "BootstrapTask": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Family": {
+          "Fn::Sub": "${AWS::StackName}-bootstrap"
+        },
+        "Cpu": "256",
+        "Memory": "512",
+        "RequiresCompatibilities": [
+          "FARGATE"
+        ],
+        "NetworkMode": "awsvpc",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "BootstrapExecution",
+            "Arn"
+          ]
+        },
+        "TaskRoleArn": {
+          "Fn::GetAtt": [
+            "PlainRole",
+            "Arn"
+          ]
+        },
+        "RuntimePlatform": {
+          "CpuArchitecture": "X86_64",
+          "OperatingSystemFamily": "LINUX"
+        },
+        "ContainerDefinitions": [
+          {
+            "Name": "bootstrap",
+            "Image": {
+              "Ref": "MigrationImage"
+            },
+            "Essential": true,
+            "StopTimeout": 45,
+            "Environment": [
+              {
+                "Name": "SWAD_SERVICE",
+                "Value": "bootstrap"
+              },
+              {
+                "Name": "SWAD_DB_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Database",
+                    "Endpoint.Address"
+                  ]
+                }
+              }
+            ],
+            "Secrets": [
+              {
+                "Name": "SWAD_ADMIN_DB_USER",
+                "ValueFrom": {
+                  "Fn::Sub": "${Database.MasterUserSecret.SecretArn}:username::"
+                }
+              },
+              {
+                "Name": "SWAD_ADMIN_DB_PASSWORD",
+                "ValueFrom": {
+                  "Fn::Sub": "${Database.MasterUserSecret.SecretArn}:password::"
+                }
+              },
+              {
+                "Name": "SWAD_MIGRATOR_PASSWORD",
+                "ValueFrom": {
+                  "Ref": "MigratorDbSecret"
+                }
+              },
+              {
+                "Name": "SWAD_RUNTIME_PASSWORD",
+                "ValueFrom": {
+                  "Ref": "RuntimeDbSecret"
+                }
+              }
+            ],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {
+                  "Ref": "BootstrapLogs"
+                },
+                "awslogs-region": {
+                  "Ref": "AWS::Region"
+                },
+                "awslogs-stream-prefix": "task"
+              }
+            },
+            "Command": [
+              "python",
+              "-m",
+              "app.connected.deployment",
+              "bootstrap"
+            ]
+          }
+        ]
+      },
+      "Condition": "HasCandidate"
+    },
+    "MigrateTask": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Family": {
+          "Fn::Sub": "${AWS::StackName}-migrate"
+        },
+        "Cpu": "256",
+        "Memory": "512",
+        "RequiresCompatibilities": [
+          "FARGATE"
+        ],
+        "NetworkMode": "awsvpc",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "MigrateExecution",
+            "Arn"
+          ]
+        },
+        "TaskRoleArn": {
+          "Fn::GetAtt": [
+            "PlainRole",
+            "Arn"
+          ]
+        },
+        "RuntimePlatform": {
+          "CpuArchitecture": "X86_64",
+          "OperatingSystemFamily": "LINUX"
+        },
+        "ContainerDefinitions": [
+          {
+            "Name": "migrate",
+            "Image": {
+              "Ref": "MigrationImage"
+            },
+            "Essential": true,
+            "StopTimeout": 45,
+            "Environment": [
+              {
+                "Name": "SWAD_SERVICE",
+                "Value": "migrate"
+              },
+              {
+                "Name": "SWAD_DB_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Database",
+                    "Endpoint.Address"
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_DB_USER",
+                "Value": "swad_migrator"
+              },
+              {
+                "Name": "SWAD_POSTGIS_ENABLED",
+                "Value": "true"
+              }
+            ],
+            "Secrets": [
+              {
+                "Name": "SWAD_DB_PASSWORD",
+                "ValueFrom": {
+                  "Ref": "MigratorDbSecret"
+                }
+              }
+            ],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {
+                  "Ref": "MigrateLogs"
+                },
+                "awslogs-region": {
+                  "Ref": "AWS::Region"
+                },
+                "awslogs-stream-prefix": "task"
+              }
+            },
+            "Command": [
+              "python",
+              "-m",
+              "app.connected.deployment",
+              "migrate"
+            ]
+          }
+        ]
+      },
+      "Condition": "HasCandidate"
+    },
+    "ApiTask": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Family": {
+          "Fn::Sub": "${AWS::StackName}-api"
+        },
+        "Cpu": {
+          "Fn::Sub": "${ApiCpu}"
+        },
+        "Memory": {
+          "Fn::Sub": "${ApiMemory}"
+        },
+        "RequiresCompatibilities": [
+          "FARGATE"
+        ],
+        "NetworkMode": "awsvpc",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "RuntimeExecution",
+            "Arn"
+          ]
+        },
+        "TaskRoleArn": {
+          "Fn::GetAtt": [
+            "ApiRole",
+            "Arn"
+          ]
+        },
+        "RuntimePlatform": {
+          "CpuArchitecture": "X86_64",
+          "OperatingSystemFamily": "LINUX"
+        },
+        "ContainerDefinitions": [
+          {
+            "Name": "api",
+            "Image": {
+              "Ref": "ApiImage"
+            },
+            "Essential": true,
+            "StopTimeout": 45,
+            "Environment": [
+              {
+                "Name": "SWAD_ENVIRONMENT",
+                "Value": {
+                  "Ref": "Environment"
+                }
+              },
+              {
+                "Name": "SWAD_RELEASE",
+                "Value": {
+                  "Ref": "Release"
+                }
+              },
+              {
+                "Name": "SWAD_DB_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Database",
+                    "Endpoint.Address"
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_DB_USER",
+                "Value": "swad_runtime"
+              },
+              {
+                "Name": "SWAD_DB_POOL_MAX",
+                "Value": {
+                  "Fn::Sub": "${DbPoolMax}"
+                }
+              },
+              {
+                "Name": "SWAD_DB_POOL_MIN",
+                "Value": "1"
+              },
+              {
+                "Name": "SWAD_REDIS_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Cache",
+                    "PrimaryEndPoint.Address"
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_CACHE_NAMESPACE",
+                "Value": {
+                  "Fn::Sub": "${AWS::StackName}"
+                }
+              },
+              {
+                "Name": "SWAD_POSTGIS_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_RUN_MIGRATIONS",
+                "Value": "false"
+              },
+              {
+                "Name": "SWAD_CORS_ORIGINS",
+                "Value": {
+                  "Fn::Join": [
+                    ",",
+                    [
+                      {
+                        "Fn::Sub": "https://${CustomerHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${PartnerHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${RiderHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${AdminHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${ApiHost}"
+                      },
+                      "http://localhost",
+                      "https://localhost",
+                      "capacitor://localhost"
+                    ]
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_REQUIRE_SHARED_AUTH_LIMITS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_WS_REQUIRE_REDIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_REQUIRE_DOCUMENT_ENCRYPTION",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_ADMIN_MFA_REQUIRED",
+                "Value": {
+                  "Ref": "RequireAdminMfa"
+                }
+              },
+              {
+                "Name": "SWAD_HSTS_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_DISABLE_API_DOCS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_POSTGIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_REDIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_WORKER",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_DB_STATEMENT_TIMEOUT_MS",
+                "Value": "10000"
+              },
+              {
+                "Name": "SWAD_DB_LOCK_TIMEOUT_MS",
+                "Value": "3000"
+              },
+              {
+                "Name": "SWAD_TELEMETRY_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_MEDIA_BUCKET",
+                "Value": {
+                  "Ref": "Media"
+                }
+              },
+              {
+                "Name": "SWAD_SERVICE",
+                "Value": "api"
+              }
+            ],
+            "Secrets": [
+              {
+                "Name": "SWAD_DB_PASSWORD",
+                "ValueFrom": {
+                  "Ref": "RuntimeDbSecret"
+                }
+              },
+              {
+                "Name": "SWAD_REDIS_TOKEN",
+                "ValueFrom": {
+                  "Ref": "RedisSecret"
+                }
+              },
+              {
+                "Name": "SWAD_SECRET_CONFIG",
+                "ValueFrom": {
+                  "Ref": "RuntimeSecretArn"
+                }
+              }
+            ],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {
+                  "Ref": "ApiLogs"
+                },
+                "awslogs-region": {
+                  "Ref": "AWS::Region"
+                },
+                "awslogs-stream-prefix": "task"
+              }
+            },
+            "Command": [
+              "uvicorn",
+              "app.main:app",
+              "--host",
+              "0.0.0.0",
+              "--port",
+              "8000",
+              "--no-access-log",
+              "--ws-max-size",
+              "16384",
+              "--forwarded-allow-ips",
+              {
+                "Fn::Join": [
+                  ",",
+                  [
+                    {
+                      "Fn::Sub": "10.${NetworkOctet}.0.0/24"
+                    },
+                    {
+                      "Fn::Sub": "10.${NetworkOctet}.1.0/24"
+                    }
+                  ]
+                ]
+              }
+            ],
+            "PortMappings": [
+              {
+                "ContainerPort": 8000,
+                "Protocol": "tcp"
+              }
+            ],
+            "HealthCheck": {
+              "Command": [
+                "CMD",
+                "python",
+                "-c",
+                "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/live',timeout=3)"
+              ],
+              "Interval": 30,
+              "Timeout": 5,
+              "Retries": 3,
+              "StartPeriod": 60
+            }
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "WorkerTask": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Family": {
+          "Fn::Sub": "${AWS::StackName}-worker"
+        },
+        "Cpu": "256",
+        "Memory": "512",
+        "RequiresCompatibilities": [
+          "FARGATE"
+        ],
+        "NetworkMode": "awsvpc",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "RuntimeExecution",
+            "Arn"
+          ]
+        },
+        "TaskRoleArn": {
+          "Fn::GetAtt": [
+            "WorkerRole",
+            "Arn"
+          ]
+        },
+        "RuntimePlatform": {
+          "CpuArchitecture": "X86_64",
+          "OperatingSystemFamily": "LINUX"
+        },
+        "ContainerDefinitions": [
+          {
+            "Name": "worker",
+            "Image": {
+              "Ref": "ApiImage"
+            },
+            "Essential": true,
+            "StopTimeout": 45,
+            "Environment": [
+              {
+                "Name": "SWAD_ENVIRONMENT",
+                "Value": {
+                  "Ref": "Environment"
+                }
+              },
+              {
+                "Name": "SWAD_RELEASE",
+                "Value": {
+                  "Ref": "Release"
+                }
+              },
+              {
+                "Name": "SWAD_DB_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Database",
+                    "Endpoint.Address"
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_DB_USER",
+                "Value": "swad_runtime"
+              },
+              {
+                "Name": "SWAD_DB_POOL_MAX",
+                "Value": {
+                  "Fn::Sub": "${DbPoolMax}"
+                }
+              },
+              {
+                "Name": "SWAD_DB_POOL_MIN",
+                "Value": "1"
+              },
+              {
+                "Name": "SWAD_REDIS_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Cache",
+                    "PrimaryEndPoint.Address"
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_CACHE_NAMESPACE",
+                "Value": {
+                  "Fn::Sub": "${AWS::StackName}"
+                }
+              },
+              {
+                "Name": "SWAD_POSTGIS_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_RUN_MIGRATIONS",
+                "Value": "false"
+              },
+              {
+                "Name": "SWAD_CORS_ORIGINS",
+                "Value": {
+                  "Fn::Join": [
+                    ",",
+                    [
+                      {
+                        "Fn::Sub": "https://${CustomerHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${PartnerHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${RiderHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${AdminHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${ApiHost}"
+                      },
+                      "http://localhost",
+                      "https://localhost",
+                      "capacitor://localhost"
+                    ]
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_REQUIRE_SHARED_AUTH_LIMITS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_WS_REQUIRE_REDIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_REQUIRE_DOCUMENT_ENCRYPTION",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_ADMIN_MFA_REQUIRED",
+                "Value": {
+                  "Ref": "RequireAdminMfa"
+                }
+              },
+              {
+                "Name": "SWAD_HSTS_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_DISABLE_API_DOCS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_POSTGIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_REDIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_WORKER",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_DB_STATEMENT_TIMEOUT_MS",
+                "Value": "10000"
+              },
+              {
+                "Name": "SWAD_DB_LOCK_TIMEOUT_MS",
+                "Value": "3000"
+              },
+              {
+                "Name": "SWAD_TELEMETRY_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_MEDIA_BUCKET",
+                "Value": {
+                  "Ref": "Media"
+                }
+              },
+              {
+                "Name": "SWAD_SERVICE",
+                "Value": "worker"
+              }
+            ],
+            "Secrets": [
+              {
+                "Name": "SWAD_DB_PASSWORD",
+                "ValueFrom": {
+                  "Ref": "RuntimeDbSecret"
+                }
+              },
+              {
+                "Name": "SWAD_REDIS_TOKEN",
+                "ValueFrom": {
+                  "Ref": "RedisSecret"
+                }
+              },
+              {
+                "Name": "SWAD_SECRET_CONFIG",
+                "ValueFrom": {
+                  "Ref": "RuntimeSecretArn"
+                }
+              }
+            ],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {
+                  "Ref": "WorkerLogs"
+                },
+                "awslogs-region": {
+                  "Ref": "AWS::Region"
+                },
+                "awslogs-stream-prefix": "task"
+              }
+            },
+            "Command": [
+              "python",
+              "-m",
+              "app.connected.task_worker"
+            ]
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "PushTask": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Family": {
+          "Fn::Sub": "${AWS::StackName}-push"
+        },
+        "Cpu": "256",
+        "Memory": "512",
+        "RequiresCompatibilities": [
+          "FARGATE"
+        ],
+        "NetworkMode": "awsvpc",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "RuntimeExecution",
+            "Arn"
+          ]
+        },
+        "TaskRoleArn": {
+          "Fn::GetAtt": [
+            "PlainRole",
+            "Arn"
+          ]
+        },
+        "RuntimePlatform": {
+          "CpuArchitecture": "X86_64",
+          "OperatingSystemFamily": "LINUX"
+        },
+        "ContainerDefinitions": [
+          {
+            "Name": "push",
+            "Image": {
+              "Ref": "ApiImage"
+            },
+            "Essential": true,
+            "StopTimeout": 45,
+            "Environment": [
+              {
+                "Name": "SWAD_ENVIRONMENT",
+                "Value": {
+                  "Ref": "Environment"
+                }
+              },
+              {
+                "Name": "SWAD_RELEASE",
+                "Value": {
+                  "Ref": "Release"
+                }
+              },
+              {
+                "Name": "SWAD_DB_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Database",
+                    "Endpoint.Address"
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_DB_USER",
+                "Value": "swad_runtime"
+              },
+              {
+                "Name": "SWAD_DB_POOL_MAX",
+                "Value": {
+                  "Fn::Sub": "${DbPoolMax}"
+                }
+              },
+              {
+                "Name": "SWAD_DB_POOL_MIN",
+                "Value": "1"
+              },
+              {
+                "Name": "SWAD_REDIS_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Cache",
+                    "PrimaryEndPoint.Address"
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_CACHE_NAMESPACE",
+                "Value": {
+                  "Fn::Sub": "${AWS::StackName}"
+                }
+              },
+              {
+                "Name": "SWAD_POSTGIS_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_RUN_MIGRATIONS",
+                "Value": "false"
+              },
+              {
+                "Name": "SWAD_CORS_ORIGINS",
+                "Value": {
+                  "Fn::Join": [
+                    ",",
+                    [
+                      {
+                        "Fn::Sub": "https://${CustomerHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${PartnerHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${RiderHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${AdminHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${ApiHost}"
+                      },
+                      "http://localhost",
+                      "https://localhost",
+                      "capacitor://localhost"
+                    ]
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_REQUIRE_SHARED_AUTH_LIMITS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_WS_REQUIRE_REDIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_REQUIRE_DOCUMENT_ENCRYPTION",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_ADMIN_MFA_REQUIRED",
+                "Value": {
+                  "Ref": "RequireAdminMfa"
+                }
+              },
+              {
+                "Name": "SWAD_HSTS_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_DISABLE_API_DOCS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_POSTGIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_REDIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_WORKER",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_DB_STATEMENT_TIMEOUT_MS",
+                "Value": "10000"
+              },
+              {
+                "Name": "SWAD_DB_LOCK_TIMEOUT_MS",
+                "Value": "3000"
+              },
+              {
+                "Name": "SWAD_TELEMETRY_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_MEDIA_BUCKET",
+                "Value": {
+                  "Ref": "Media"
+                }
+              },
+              {
+                "Name": "SWAD_SERVICE",
+                "Value": "push"
+              }
+            ],
+            "Secrets": [
+              {
+                "Name": "SWAD_DB_PASSWORD",
+                "ValueFrom": {
+                  "Ref": "RuntimeDbSecret"
+                }
+              },
+              {
+                "Name": "SWAD_REDIS_TOKEN",
+                "ValueFrom": {
+                  "Ref": "RedisSecret"
+                }
+              },
+              {
+                "Name": "SWAD_SECRET_CONFIG",
+                "ValueFrom": {
+                  "Ref": "RuntimeSecretArn"
+                }
+              }
+            ],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {
+                  "Ref": "PushLogs"
+                },
+                "awslogs-region": {
+                  "Ref": "AWS::Region"
+                },
+                "awslogs-stream-prefix": "task"
+              }
+            },
+            "Command": [
+              "python",
+              "-m",
+              "app.connected.push_worker"
+            ]
+          }
+        ]
+      },
+      "Condition": "Push"
+    },
+    "OpsTask": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Family": {
+          "Fn::Sub": "${AWS::StackName}-ops"
+        },
+        "Cpu": "256",
+        "Memory": "512",
+        "RequiresCompatibilities": [
+          "FARGATE"
+        ],
+        "NetworkMode": "awsvpc",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "RuntimeExecution",
+            "Arn"
+          ]
+        },
+        "TaskRoleArn": {
+          "Fn::GetAtt": [
+            "OpsRole",
+            "Arn"
+          ]
+        },
+        "RuntimePlatform": {
+          "CpuArchitecture": "X86_64",
+          "OperatingSystemFamily": "LINUX"
+        },
+        "ContainerDefinitions": [
+          {
+            "Name": "ops",
+            "Image": {
+              "Ref": "MigrationImage"
+            },
+            "Essential": true,
+            "StopTimeout": 45,
+            "Environment": [
+              {
+                "Name": "SWAD_ENVIRONMENT",
+                "Value": {
+                  "Ref": "Environment"
+                }
+              },
+              {
+                "Name": "SWAD_RELEASE",
+                "Value": {
+                  "Ref": "Release"
+                }
+              },
+              {
+                "Name": "SWAD_DB_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Database",
+                    "Endpoint.Address"
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_DB_USER",
+                "Value": "swad_runtime"
+              },
+              {
+                "Name": "SWAD_DB_POOL_MAX",
+                "Value": {
+                  "Fn::Sub": "${DbPoolMax}"
+                }
+              },
+              {
+                "Name": "SWAD_DB_POOL_MIN",
+                "Value": "1"
+              },
+              {
+                "Name": "SWAD_REDIS_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Cache",
+                    "PrimaryEndPoint.Address"
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_CACHE_NAMESPACE",
+                "Value": {
+                  "Fn::Sub": "${AWS::StackName}"
+                }
+              },
+              {
+                "Name": "SWAD_POSTGIS_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_RUN_MIGRATIONS",
+                "Value": "false"
+              },
+              {
+                "Name": "SWAD_CORS_ORIGINS",
+                "Value": {
+                  "Fn::Join": [
+                    ",",
+                    [
+                      {
+                        "Fn::Sub": "https://${CustomerHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${PartnerHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${RiderHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${AdminHost}"
+                      },
+                      {
+                        "Fn::Sub": "https://${ApiHost}"
+                      },
+                      "http://localhost",
+                      "https://localhost",
+                      "capacitor://localhost"
+                    ]
+                  ]
+                }
+              },
+              {
+                "Name": "SWAD_REQUIRE_SHARED_AUTH_LIMITS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_WS_REQUIRE_REDIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_REQUIRE_DOCUMENT_ENCRYPTION",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_ADMIN_MFA_REQUIRED",
+                "Value": {
+                  "Ref": "RequireAdminMfa"
+                }
+              },
+              {
+                "Name": "SWAD_HSTS_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_DISABLE_API_DOCS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_POSTGIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_REDIS",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_PHASE1_REQUIRE_WORKER",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_DB_STATEMENT_TIMEOUT_MS",
+                "Value": "10000"
+              },
+              {
+                "Name": "SWAD_DB_LOCK_TIMEOUT_MS",
+                "Value": "3000"
+              },
+              {
+                "Name": "SWAD_TELEMETRY_ENABLED",
+                "Value": "true"
+              },
+              {
+                "Name": "SWAD_MEDIA_BUCKET",
+                "Value": {
+                  "Ref": "Media"
+                }
+              },
+              {
+                "Name": "SWAD_SERVICE",
+                "Value": "ops"
+              }
+            ],
+            "Secrets": [
+              {
+                "Name": "SWAD_DB_PASSWORD",
+                "ValueFrom": {
+                  "Ref": "RuntimeDbSecret"
+                }
+              },
+              {
+                "Name": "SWAD_REDIS_TOKEN",
+                "ValueFrom": {
+                  "Ref": "RedisSecret"
+                }
+              },
+              {
+                "Name": "SWAD_SECRET_CONFIG",
+                "ValueFrom": {
+                  "Ref": "RuntimeSecretArn"
+                }
+              }
+            ],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {
+                  "Ref": "OpsLogs"
+                },
+                "awslogs-region": {
+                  "Ref": "AWS::Region"
+                },
+                "awslogs-stream-prefix": "task"
+              }
+            },
+            "Command": [
+              "sleep",
+              "1800"
+            ],
+            "LinuxParameters": {
+              "InitProcessEnabled": true
+            }
+          }
+        ]
+      },
+      "Condition": "HasCandidate"
+    },
+    "WebTask": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Family": {
+          "Fn::Sub": "${AWS::StackName}-web"
+        },
+        "Cpu": "256",
+        "Memory": "512",
+        "RequiresCompatibilities": [
+          "FARGATE"
+        ],
+        "NetworkMode": "awsvpc",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "WebExecution",
+            "Arn"
+          ]
+        },
+        "TaskRoleArn": {
+          "Fn::GetAtt": [
+            "PlainRole",
+            "Arn"
+          ]
+        },
+        "RuntimePlatform": {
+          "CpuArchitecture": "X86_64",
+          "OperatingSystemFamily": "LINUX"
+        },
+        "ContainerDefinitions": [
+          {
+            "Name": "web",
+            "Image": {
+              "Ref": "WebImage"
+            },
+            "Essential": true,
+            "StopTimeout": 45,
+            "Environment": [
+              {
+                "Name": "CUSTOMER_HOST",
+                "Value": {
+                  "Ref": "CustomerHost"
+                }
+              },
+              {
+                "Name": "PARTNER_HOST",
+                "Value": {
+                  "Ref": "PartnerHost"
+                }
+              },
+              {
+                "Name": "RIDER_HOST",
+                "Value": {
+                  "Ref": "RiderHost"
+                }
+              },
+              {
+                "Name": "ADMIN_HOST",
+                "Value": {
+                  "Ref": "AdminHost"
+                }
+              },
+              {
+                "Name": "GOOGLE_BROWSER_KEY",
+                "Value": {
+                  "Ref": "GoogleBrowserKey"
+                }
+              },
+              {
+                "Name": "PUBLIC_MEDIA_BASE",
+                "Value": {
+                  "Fn::Sub": "https://${PublicMediaCdn.DomainName}/api/v1"
+                }
+              }
+            ],
+            "Secrets": [],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {
+                  "Ref": "WebLogs"
+                },
+                "awslogs-region": {
+                  "Ref": "AWS::Region"
+                },
+                "awslogs-stream-prefix": "task"
+              }
+            },
+            "PortMappings": [
+              {
+                "ContainerPort": 8080,
+                "Protocol": "tcp"
+              }
+            ]
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "WorkerService": {
+      "Type": "AWS::ECS::Service",
+      "Properties": {
+        "Cluster": {
+          "Ref": "Cluster"
+        },
+        "TaskDefinition": {
+          "Ref": "WorkerTask"
+        },
+        "DesiredCount": 2,
+        "LaunchType": "FARGATE",
+        "PlatformVersion": "1.4.0",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "AssignPublicIp": "DISABLED",
+            "Subnets": [
+              {
+                "Ref": "App1"
+              },
+              {
+                "Ref": "App2"
+              }
+            ],
+            "SecurityGroups": [
+              {
+                "Ref": "ServiceSecurity"
+              }
+            ]
+          }
+        },
+        "DeploymentConfiguration": {
+          "MinimumHealthyPercent": 100,
+          "MaximumPercent": 200,
+          "DeploymentCircuitBreaker": {
+            "Enable": true,
+            "Rollback": true
+          }
+        },
+        "EnableECSManagedTags": true,
+        "PropagateTags": "SERVICE",
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "ApiService": {
+      "Type": "AWS::ECS::Service",
+      "Properties": {
+        "Cluster": {
+          "Ref": "Cluster"
+        },
+        "TaskDefinition": {
+          "Ref": "ApiTask"
+        },
+        "DesiredCount": {
+          "Ref": "ApiMinimum"
+        },
+        "LaunchType": "FARGATE",
+        "PlatformVersion": "1.4.0",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "AssignPublicIp": "DISABLED",
+            "Subnets": [
+              {
+                "Ref": "App1"
+              },
+              {
+                "Ref": "App2"
+              }
+            ],
+            "SecurityGroups": [
+              {
+                "Ref": "ServiceSecurity"
+              }
+            ]
+          }
+        },
+        "DeploymentConfiguration": {
+          "MinimumHealthyPercent": 100,
+          "MaximumPercent": 200,
+          "DeploymentCircuitBreaker": {
+            "Enable": true,
+            "Rollback": true
+          }
+        },
+        "EnableECSManagedTags": true,
+        "PropagateTags": "SERVICE",
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ],
+        "LoadBalancers": [
+          {
+            "TargetGroupArn": {
+              "Ref": "ApiTarget"
+            },
+            "ContainerName": "api",
+            "ContainerPort": 8000
+          }
+        ],
+        "HealthCheckGracePeriodSeconds": 180
+      },
+      "Condition": "Running",
+      "DependsOn": [
+        "ApiRule",
+        "MobileApiRule",
+        "OtherWebApiRule",
+        "ProbeRule",
+        "HealthRule",
+        "WorkerService"
+      ]
+    },
+    "WebService": {
+      "Type": "AWS::ECS::Service",
+      "Properties": {
+        "Cluster": {
+          "Ref": "Cluster"
+        },
+        "TaskDefinition": {
+          "Ref": "WebTask"
+        },
+        "DesiredCount": 2,
+        "LaunchType": "FARGATE",
+        "PlatformVersion": "1.4.0",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "AssignPublicIp": "DISABLED",
+            "Subnets": [
+              {
+                "Ref": "App1"
+              },
+              {
+                "Ref": "App2"
+              }
+            ],
+            "SecurityGroups": [
+              {
+                "Ref": "ServiceSecurity"
+              }
+            ]
+          }
+        },
+        "DeploymentConfiguration": {
+          "MinimumHealthyPercent": 100,
+          "MaximumPercent": 200,
+          "DeploymentCircuitBreaker": {
+            "Enable": true,
+            "Rollback": true
+          }
+        },
+        "EnableECSManagedTags": true,
+        "PropagateTags": "SERVICE",
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ],
+        "LoadBalancers": [
+          {
+            "TargetGroupArn": {
+              "Ref": "WebTarget"
+            },
+            "ContainerName": "web",
+            "ContainerPort": 8080
+          }
+        ],
+        "HealthCheckGracePeriodSeconds": 180
+      },
+      "Condition": "Running",
+      "DependsOn": [
+        "CustomerRule",
+        "PartnerRule",
+        "RiderRule",
+        "AdminRule"
+      ]
+    },
+    "PushService": {
+      "Type": "AWS::ECS::Service",
+      "Properties": {
+        "Cluster": {
+          "Ref": "Cluster"
+        },
+        "TaskDefinition": {
+          "Ref": "PushTask"
+        },
+        "DesiredCount": 1,
+        "LaunchType": "FARGATE",
+        "PlatformVersion": "1.4.0",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "AssignPublicIp": "DISABLED",
+            "Subnets": [
+              {
+                "Ref": "App1"
+              },
+              {
+                "Ref": "App2"
+              }
+            ],
+            "SecurityGroups": [
+              {
+                "Ref": "ServiceSecurity"
+              }
+            ]
+          }
+        },
+        "DeploymentConfiguration": {
+          "MinimumHealthyPercent": 100,
+          "MaximumPercent": 200,
+          "DeploymentCircuitBreaker": {
+            "Enable": true,
+            "Rollback": true
+          }
+        },
+        "EnableECSManagedTags": true,
+        "PropagateTags": "SERVICE",
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      },
+      "Condition": "Push",
+      "DependsOn": [
+        "WorkerService"
+      ]
+    },
+    "ApiScale": {
+      "Type": "AWS::ApplicationAutoScaling::ScalableTarget",
+      "Properties": {
+        "ServiceNamespace": "ecs",
+        "ScalableDimension": "ecs:service:DesiredCount",
+        "ResourceId": {
+          "Fn::Sub": "service/${Cluster}/${ApiService.Name}"
+        },
+        "MinCapacity": {
+          "Ref": "ApiMinimum"
+        },
+        "MaxCapacity": {
+          "Ref": "ApiMaximum"
+        }
+      },
+      "Condition": "Running"
+    },
+    "ApiCpuPolicy": {
+      "Type": "AWS::ApplicationAutoScaling::ScalingPolicy",
+      "Properties": {
+        "PolicyName": "ApiCPU",
+        "PolicyType": "TargetTrackingScaling",
+        "ScalingTargetId": {
+          "Ref": "ApiScale"
+        },
+        "TargetTrackingScalingPolicyConfiguration": {
+          "TargetValue": 60,
+          "PredefinedMetricSpecification": {
+            "PredefinedMetricType": "ECSServiceAverageCPUUtilization"
+          },
+          "ScaleInCooldown": 120,
+          "ScaleOutCooldown": 60
+        }
+      },
+      "Condition": "Running"
+    },
+    "Alerts": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Application",
+            "Value": "SwadConnect"
+          },
+          {
+            "Key": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          }
+        ]
+      }
+    },
+    "EmailSubscription": {
+      "Type": "AWS::SNS::Subscription",
+      "Properties": {
+        "Protocol": "email",
+        "Endpoint": {
+          "Ref": "AlertEmail"
+        },
+        "TopicArn": {
+          "Ref": "Alerts"
+        }
+      },
+      "Condition": "HasEmail"
+    },
+    "UnhealthyApi": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "UnhealthyApi \u2014 see Phase 2 incident runbook",
+        "Namespace": "AWS/ApplicationELB",
+        "MetricName": "HealthyHostCount",
+        "Dimensions": [
+          {
+            "Name": "LoadBalancer",
+            "Value": {
+              "Fn::GetAtt": [
+                "Alb",
+                "LoadBalancerFullName"
+              ]
+            }
+          },
+          {
+            "Name": "TargetGroup",
+            "Value": {
+              "Fn::GetAtt": [
+                "ApiTarget",
+                "TargetGroupFullName"
+              ]
+            }
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Minimum",
+        "Threshold": 1,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "breaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "Api5xx": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "Api5xx \u2014 see Phase 2 incident runbook",
+        "Namespace": "AWS/ApplicationELB",
+        "MetricName": "HTTPCode_Target_5XX_Count",
+        "Dimensions": [
+          {
+            "Name": "LoadBalancer",
+            "Value": {
+              "Fn::GetAtt": [
+                "Alb",
+                "LoadBalancerFullName"
+              ]
+            }
+          },
+          {
+            "Name": "TargetGroup",
+            "Value": {
+              "Fn::GetAtt": [
+                "ApiTarget",
+                "TargetGroupFullName"
+              ]
+            }
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Sum",
+        "Threshold": 10,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "ApiLatency": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "ApiLatency \u2014 see Phase 2 incident runbook",
+        "Namespace": "AWS/ApplicationELB",
+        "MetricName": "TargetResponseTime",
+        "Dimensions": [
+          {
+            "Name": "LoadBalancer",
+            "Value": {
+              "Fn::GetAtt": [
+                "Alb",
+                "LoadBalancerFullName"
+              ]
+            }
+          },
+          {
+            "Name": "TargetGroup",
+            "Value": {
+              "Fn::GetAtt": [
+                "ApiTarget",
+                "TargetGroupFullName"
+              ]
+            }
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Average",
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "DbCpu": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "DbCpu \u2014 see Phase 2 incident runbook",
+        "Namespace": "AWS/RDS",
+        "MetricName": "CPUUtilization",
+        "Dimensions": [
+          {
+            "Name": "DBInstanceIdentifier",
+            "Value": {
+              "Ref": "Database"
+            }
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Average",
+        "Threshold": 80,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      }
+    },
+    "DbFreeStorage": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "DbFreeStorage \u2014 see Phase 2 incident runbook",
+        "Namespace": "AWS/RDS",
+        "MetricName": "FreeStorageSpace",
+        "Dimensions": [
+          {
+            "Name": "DBInstanceIdentifier",
+            "Value": {
+              "Ref": "Database"
+            }
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Average",
+        "Threshold": 5368709120,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      }
+    },
+    "DbConnections": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "DbConnections \u2014 see Phase 2 incident runbook",
+        "Namespace": "AWS/RDS",
+        "MetricName": "DatabaseConnections",
+        "Dimensions": [
+          {
+            "Name": "DBInstanceIdentifier",
+            "Value": {
+              "Ref": "Database"
+            }
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Average",
+        "Threshold": 100,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      }
+    },
+    "WorkerMissing": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "WorkerMissing \u2014 see Phase 2 incident runbook",
+        "Namespace": "SwadConnect",
+        "MetricName": "WorkerHeartbeat",
+        "Dimensions": [
+          {
+            "Name": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          },
+          {
+            "Name": "Service",
+            "Value": "worker"
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Sum",
+        "Threshold": 1,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "breaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "DeadJobs": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "DeadJobs \u2014 see Phase 2 incident runbook",
+        "Namespace": "SwadConnect",
+        "MetricName": "DeadJobs",
+        "Dimensions": [
+          {
+            "Name": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          },
+          {
+            "Name": "Service",
+            "Value": "worker"
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Maximum",
+        "Threshold": 0,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "OldestJob": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "OldestJob \u2014 see Phase 2 incident runbook",
+        "Namespace": "SwadConnect",
+        "MetricName": "OldestJobMs",
+        "Dimensions": [
+          {
+            "Name": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          },
+          {
+            "Name": "Service",
+            "Value": "worker"
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Maximum",
+        "Threshold": 180000,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "DeadPaymentEvents": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "DeadPaymentEvents \u2014 see Phase 2 incident runbook",
+        "Namespace": "SwadConnect",
+        "MetricName": "DeadPaymentEvents",
+        "Dimensions": [
+          {
+            "Name": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          },
+          {
+            "Name": "Service",
+            "Value": "worker"
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Maximum",
+        "Threshold": 0,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "OldestPaymentEvent": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "OldestPaymentEvent \u2014 see Phase 2 incident runbook",
+        "Namespace": "SwadConnect",
+        "MetricName": "OldestPaymentEventMs",
+        "Dimensions": [
+          {
+            "Name": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          },
+          {
+            "Name": "Service",
+            "Value": "worker"
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Maximum",
+        "Threshold": 180000,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "RedisOutage": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "RedisOutage \u2014 see Phase 2 incident runbook",
+        "Namespace": "SwadConnect",
+        "MetricName": "RedisAvailable",
+        "Dimensions": [
+          {
+            "Name": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          },
+          {
+            "Name": "Service",
+            "Value": "worker"
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Minimum",
+        "Threshold": 1,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "breaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "PushFailures": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "PushFailures \u2014 see Phase 2 incident runbook",
+        "Namespace": "SwadConnect",
+        "MetricName": "FailedPush",
+        "Dimensions": [
+          {
+            "Name": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          },
+          {
+            "Name": "Service",
+            "Value": "worker"
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Maximum",
+        "Threshold": 0,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "ApiPoolWait": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmDescription": "ApiPoolWait \u2014 see Phase 2 incident runbook",
+        "Namespace": "SwadConnect",
+        "MetricName": "PoolWaiting",
+        "Dimensions": [
+          {
+            "Name": "Environment",
+            "Value": {
+              "Ref": "Environment"
+            }
+          },
+          {
+            "Name": "Service",
+            "Value": "api"
+          }
+        ],
+        "EvaluationPeriods": 3,
+        "DatapointsToAlarm": 2,
+        "Period": 60,
+        "Statistic": "Maximum",
+        "Threshold": 4,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "Alerts"
+          }
+        ]
+      },
+      "Condition": "Running"
+    },
+    "DeploymentEvents": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "EventPattern": {
+          "source": [
+            "aws.ecs"
+          ],
+          "detail-type": [
+            "ECS Deployment State Change"
+          ],
+          "detail": {
+            "eventName": [
+              "SERVICE_DEPLOYMENT_FAILED"
+            ]
+          }
+        },
+        "State": "ENABLED",
+        "Targets": [
+          {
+            "Arn": {
+              "Ref": "Alerts"
+            },
+            "Id": "alerts"
+          }
+        ]
+      }
+    },
+    "AlertsPolicy": {
+      "Type": "AWS::SNS::TopicPolicy",
+      "Properties": {
+        "Topics": [
+          {
+            "Ref": "Alerts"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "events.amazonaws.com"
+              },
+              "Action": "sns:Publish",
+              "Resource": {
+                "Ref": "Alerts"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "Dashboard": {
+      "Type": "AWS::CloudWatch::Dashboard",
+      "Properties": {
+        "DashboardName": {
+          "Fn::Sub": "${AWS::StackName}-operations"
+        },
+        "DashboardBody": {
+          "Fn::ToJsonString": {
+            "widgets": [
+              {
+                "type": "metric",
+                "width": 12,
+                "height": 6,
+                "properties": {
+                  "title": "API health",
+                  "region": {
+                    "Ref": "AWS::Region"
+                  },
+                  "metrics": [
+                    [
+                      "AWS/ApplicationELB",
+                      "HealthyHostCount",
+                      "LoadBalancer",
+                      {
+                        "Fn::GetAtt": [
+                          "Alb",
+                          "LoadBalancerFullName"
+                        ]
+                      },
+                      "TargetGroup",
+                      {
+                        "Fn::GetAtt": [
+                          "ApiTarget",
+                          "TargetGroupFullName"
+                        ]
+                      }
+                    ],
+                    [
+                      ".",
+                      "TargetResponseTime",
+                      ".",
+                      ".",
+                      ".",
+                      "."
+                    ]
+                  ]
+                }
+              },
+              {
+                "type": "metric",
+                "width": 12,
+                "height": 6,
+                "properties": {
+                  "title": "Database",
+                  "region": {
+                    "Ref": "AWS::Region"
+                  },
+                  "metrics": [
+                    [
+                      "AWS/RDS",
+                      "CPUUtilization",
+                      "DBInstanceIdentifier",
+                      {
+                        "Ref": "Database"
+                      }
+                    ],
+                    [
+                      ".",
+                      "DatabaseConnections",
+                      ".",
+                      "."
+                    ]
+                  ]
+                }
+              },
+              {
+                "type": "metric",
+                "width": 12,
+                "height": 6,
+                "properties": {
+                  "title": "Worker / queue",
+                  "region": {
+                    "Ref": "AWS::Region"
+                  },
+                  "metrics": [
+                    [
+                      "SwadConnect",
+                      "WorkerHeartbeat",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "worker"
+                    ],
+                    [
+                      "SwadConnect",
+                      "PendingJobs",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "worker"
+                    ],
+                    [
+                      "SwadConnect",
+                      "DeadJobs",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "worker"
+                    ],
+                    [
+                      "SwadConnect",
+                      "PendingPush",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "worker"
+                    ],
+                    [
+                      "SwadConnect",
+                      "FailedPush",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "worker"
+                    ],
+                    [
+                      "SwadConnect",
+                      "PendingMedia",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "worker"
+                    ],
+                    [
+                      "SwadConnect",
+                      "PendingPaymentEvents",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "worker"
+                    ],
+                    [
+                      "SwadConnect",
+                      "DeadPaymentEvents",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "worker"
+                    ],
+                    [
+                      "SwadConnect",
+                      "OldestPaymentEventMs",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "worker"
+                    ],
+                    [
+                      "SwadConnect",
+                      "RedisAvailable",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "worker"
+                    ]
+                  ]
+                }
+              },
+              {
+                "type": "metric",
+                "width": 12,
+                "height": 6,
+                "properties": {
+                  "title": "API metrics",
+                  "region": {
+                    "Ref": "AWS::Region"
+                  },
+                  "metrics": [
+                    [
+                      "SwadConnect",
+                      "Requests",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "api"
+                    ],
+                    [
+                      "SwadConnect",
+                      "Errors5xx",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "api"
+                    ],
+                    [
+                      "SwadConnect",
+                      "LatencyMs",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "api"
+                    ],
+                    [
+                      "SwadConnect",
+                      "OpenWebSockets",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "api"
+                    ],
+                    [
+                      "SwadConnect",
+                      "PoolWaiting",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "api"
+                    ],
+                    [
+                      "SwadConnect",
+                      "RealtimeConnected",
+                      "Environment",
+                      {
+                        "Ref": "Environment"
+                      },
+                      "Service",
+                      "api"
+                    ]
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "Cluster": {
+      "Value": {
+        "Ref": "Cluster"
+      }
+    },
+    "AppSubnets": {
+      "Value": {
+        "Fn::Join": [
+          ",",
+          [
+            {
+              "Ref": "App1"
+            },
+            {
+              "Ref": "App2"
+            }
+          ]
+        ]
+      }
+    },
+    "ServiceSecurity": {
+      "Value": {
+        "Ref": "ServiceSecurity"
+      }
+    },
+    "Database": {
+      "Value": {
+        "Ref": "Database"
+      }
+    },
+    "DbSubnetGroup": {
+      "Value": {
+        "Ref": "DbSubnets"
+      }
+    },
+    "DbSecurity": {
+      "Value": {
+        "Ref": "DatabaseSecurity"
+      }
+    },
+    "MediaBucket": {
+      "Value": {
+        "Ref": "Media"
+      }
+    },
+    "ApiRepository": {
+      "Value": {
+        "Fn::GetAtt": [
+          "ApiRepository",
+          "RepositoryUri"
+        ]
+      }
+    },
+    "WebRepository": {
+      "Value": {
+        "Fn::GetAtt": [
+          "WebRepository",
+          "RepositoryUri"
+        ]
+      }
+    },
+    "ApiUrl": {
+      "Value": {
+        "Fn::Sub": "https://${ApiHost}"
+      }
+    },
+    "CustomerUrl": {
+      "Value": {
+        "Fn::Sub": "https://${CustomerHost}"
+      }
+    },
+    "PartnerUrl": {
+      "Value": {
+        "Fn::Sub": "https://${PartnerHost}"
+      }
+    },
+    "RiderUrl": {
+      "Value": {
+        "Fn::Sub": "https://${RiderHost}"
+      }
+    },
+    "AdminUrl": {
+      "Value": {
+        "Fn::Sub": "https://${AdminHost}"
+      }
+    },
+    "BootstrapTask": {
+      "Value": {
+        "Ref": "BootstrapTask"
+      },
+      "Condition": "HasCandidate"
+    },
+    "MigrateTask": {
+      "Value": {
+        "Ref": "MigrateTask"
+      },
+      "Condition": "HasCandidate"
+    },
+    "OpsTask": {
+      "Value": {
+        "Ref": "OpsTask"
+      },
+      "Condition": "HasCandidate"
+    },
+    "ApiTaskDefinition": {
+      "Value": {
+        "Ref": "ApiTask"
+      },
+      "Condition": "Running"
+    },
+    "WorkerTaskDefinition": {
+      "Value": {
+        "Ref": "WorkerTask"
+      },
+      "Condition": "Running"
+    },
+    "WebTaskDefinition": {
+      "Value": {
+        "Ref": "WebTask"
+      },
+      "Condition": "Running"
+    },
+    "PushTaskDefinition": {
+      "Value": {
+        "Ref": "PushTask"
+      },
+      "Condition": "Push"
+    },
+    "ApiService": {
+      "Value": {
+        "Fn::GetAtt": [
+          "ApiService",
+          "Name"
+        ]
+      },
+      "Condition": "Running"
+    },
+    "WorkerService": {
+      "Value": {
+        "Fn::GetAtt": [
+          "WorkerService",
+          "Name"
+        ]
+      },
+      "Condition": "Running"
+    },
+    "WebService": {
+      "Value": {
+        "Fn::GetAtt": [
+          "WebService",
+          "Name"
+        ]
+      },
+      "Condition": "Running"
+    },
+    "PushService": {
+      "Value": {
+        "Fn::GetAtt": [
+          "PushService",
+          "Name"
+        ]
+      },
+      "Condition": "Push"
+    },
+    "Alerts": {
+      "Value": {
+        "Ref": "Alerts"
+      }
+    },
+    "MigratorExecutionRole": {
+      "Value": {
+        "Fn::GetAtt": [
+          "MigrateExecution",
+          "Arn"
+        ]
+      }
+    },
+    "PlainTaskRole": {
+      "Value": {
+        "Fn::GetAtt": [
+          "PlainRole",
+          "Arn"
+        ]
+      }
+    },
+    "CacheGroup": {
+      "Value": {
+        "Ref": "Cache"
+      }
+    },
+    "CdnDomain": {
+      "Value": {
+        "Fn::GetAtt": [
+          "PublicMediaCdn",
+          "DomainName"
+        ]
+      }
+    }
+  }
+}

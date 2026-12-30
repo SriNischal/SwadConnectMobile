@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Geolocation } from '@capacitor/geolocation';
 
@@ -16,7 +16,7 @@ export function installNativeMobile(){
   }
 }
 
-type DevicePosition={coords:{latitude:number;longitude:number;accuracy:number}};
+type DevicePosition={timestamp:number;coords:{latitude:number;longitude:number;accuracy:number}};
 type LocationOptions={enableHighAccuracy?:boolean;timeout?:number;maximumAge?:number};
 export const canUseDeviceLocation=()=>isNativeMobile()||!!navigator.geolocation&&window.isSecureContext;
 function readable(error:unknown){
@@ -50,3 +50,16 @@ export async function watchDevicePosition(onPosition:(p:DevicePosition)=>void,on
   const id=navigator.geolocation.watchPosition(onPosition,onError,options);
   return ()=>navigator.geolocation.clearWatch(id);
 }
+
+type NativePushPlugin={getToken:(options:{prompt:boolean})=>Promise<{token:string}>;deleteToken:()=>Promise<void>};
+const nativePush=registerPlugin<NativePushPlugin>('SwadNativePush');
+export const nativePushPlatform=()=>Capacitor.getPlatform() as 'android'|'ios';
+export const nativePushToken=(prompt:boolean)=>nativePush.getToken({prompt});
+export const deleteNativePushToken=()=>nativePush.deleteToken();
+export function onNativeAppState(callback:(active:boolean)=>void){
+  let disposed=false;let remove:(()=>void)|undefined;
+  void App.addListener('appStateChange',({isActive})=>{if(!disposed)callback(isActive);}).then(h=>{if(disposed)void h.remove();else remove=()=>void h.remove();}).catch(()=>{});
+  return ()=>{disposed=true;remove?.();};
+}
+
+export const onNativeResume=(callback:()=>void)=>onNativeAppState(active=>{if(active)callback();});

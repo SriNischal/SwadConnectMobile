@@ -130,7 +130,7 @@ class DB:
         return self.conn.execute(statement)
 
 
-def initialize():
+def migrate():
     # Serialize only DDL initialization across processes, not business transactions.
     # Each numbered migration runs once, atomically, within the target schema.
     with get_pool().connection() as conn:
@@ -148,6 +148,26 @@ def initialize():
                 conn.execute(path.read_text(encoding="utf-8"))
                 conn.execute("INSERT INTO swad_schema_migrations VALUES(%s,%s)",(version,now()))
         conn.execute("INSERT INTO platform_settings VALUES(1,%s) ON CONFLICT(id) DO NOTHING",(dump(DEFAULT_SETTINGS),))
+
+
+def required_versions():
+    paths=list(MIGRATIONS.glob("*.sql"))
+    if postgis_enabled():paths+=list(MIGRATIONS.with_name("geo_migrations").glob("*.sql"))
+    return {int(p.stem.split("_",1)[0]) for p in paths}
+
+
+def verify_schema():
+    with get_pool().connection() as conn:
+        applied={r["version"] for r in conn.execute("SELECT version FROM swad_schema_migrations")}
+        if not required_versions() <= applied:
+            raise RuntimeError("Database migration required; run the controlled migrator first")
+
+
+def initialize():
+    if os.getenv("SWAD_RUN_MIGRATIONS","true").lower() in ("false","0","no"):
+        verify_schema()
+    else:
+        migrate()
 
 
 @contextmanager

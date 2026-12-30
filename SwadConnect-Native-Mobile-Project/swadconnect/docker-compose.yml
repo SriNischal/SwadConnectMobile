@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16
+    image: postgis/postgis:16-3.5
     environment:
       POSTGRES_DB: swadconnect
       POSTGRES_USER: swad_app
@@ -51,6 +51,22 @@ services:
       SWAD_DATABASE_URL: host=postgres port=5432 dbname=swadconnect user=swad_app
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
       SWAD_REDIS_URL: redis://redis:6379/0
+    restart: unless-stopped
+  push:
+    profiles: ["push"]
+    build: ./backend
+    command: ["python","-m","app.connected.push_worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file: ./backend/.env
+    environment:
+      SWAD_DATABASE_URL: host=postgres port=5432 dbname=swadconnect user=swad_app
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+      SWAD_REDIS_URL: redis://redis:6379/0
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase.json
+    volumes:
+      - ${SWAD_FIREBASE_CREDENTIALS_FILE:-./backend/private/firebase-service-account.json}:/run/secrets/firebase.json:ro
     restart: unless-stopped
 volumes:
   swad-pg-data:

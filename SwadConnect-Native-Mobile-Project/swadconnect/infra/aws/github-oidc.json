@@ -1,0 +1,62 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "SwadConnect GitHub Actions release role. Pre-create GitHub OIDC provider and restricted CloudFormation execution role.",
+  "Parameters": {
+    "GitHubProviderArn": {"Type":"String"},
+    "Repository": {"Type":"String","AllowedPattern":"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"},
+    "GitHubEnvironment": {"Type":"String","AllowedValues":["staging","production"]},
+    "PlatformStack": {"Type":"String"},
+    "TemplateBucket": {"Type":"String"},
+    "CloudFormationRoleArn": {"Type":"String"},
+    "MigratorExecutionRoleArn": {"Type":"String"},
+    "PlainTaskRoleArn": {"Type":"String"},
+    "ApiRepositoryArn": {"Type":"String"},
+    "WebRepositoryArn": {"Type":"String"},
+    "DatabaseArn": {"Type":"String"}
+  },
+  "Resources":{
+    "ReleaseRole":{
+      "Type":"AWS::IAM::Role",
+      "Properties":{
+        "MaxSessionDuration":7200,
+        "AssumeRolePolicyDocument":{
+          "Version":"2012-10-17",
+          "Statement":[{
+            "Effect":"Allow","Principal":{"Federated":{"Ref":"GitHubProviderArn"}},"Action":"sts:AssumeRoleWithWebIdentity",
+            "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com",
+              "token.actions.githubusercontent.com:sub":{"Fn::Sub":"repo:${Repository}:environment:${GitHubEnvironment}"}}}
+          }]
+        },
+        "Policies":[{
+          "PolicyName":"Release",
+          "PolicyDocument":{"Version":"2012-10-17","Statement":[
+            {"Effect":"Allow","Action":["cloudformation:DescribeStacks","cloudformation:DescribeStackEvents","cloudformation:ListStackResources","cloudformation:GetTemplateSummary"],
+             "Resource":{"Fn::Sub":"arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${PlatformStack}/*"}},
+            {"Effect":"Allow","Action":"cloudformation:CreateChangeSet","Resource":[
+              {"Fn::Sub":"arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${PlatformStack}/*"},
+              {"Fn::Sub":"arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:changeSet/awscli-cloudformation-package-deploy-*/*"}],
+              "Condition":{"StringEquals":{"cloudformation:RoleArn":{"Ref":"CloudFormationRoleArn"}}}},
+            {"Effect":"Allow","Action":["cloudformation:DescribeChangeSet","cloudformation:ExecuteChangeSet","cloudformation:DeleteChangeSet"],
+             "Resource":[{"Fn::Sub":"arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${PlatformStack}/*"},
+               {"Fn::Sub":"arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:changeSet/awscli-cloudformation-package-deploy-*/*"}]},
+            {"Effect":"Allow","Action":["iam:PassRole"],"Resource":{"Ref":"CloudFormationRoleArn"},"Condition":{"StringEquals":{"iam:PassedToService":"cloudformation.amazonaws.com"}}},
+            {"Effect":"Allow","Action":["iam:PassRole"],"Resource":[{"Ref":"MigratorExecutionRoleArn"},{"Ref":"PlainTaskRoleArn"}],
+             "Condition":{"StringEquals":{"iam:PassedToService":"ecs-tasks.amazonaws.com"}}},
+            {"Effect":"Allow","Action":["s3:GetBucketLocation","s3:ListBucket"],"Resource":{"Fn::Sub":"arn:${AWS::Partition}:s3:::${TemplateBucket}"}},
+            {"Effect":"Allow","Action":["s3:PutObject","s3:GetObject"],"Resource":{"Fn::Sub":"arn:${AWS::Partition}:s3:::${TemplateBucket}/swadconnect/cloudformation/*"}},
+            {"Effect":"Allow","Action":"ecr:GetAuthorizationToken","Resource":"*"},
+            {"Effect":"Allow","Action":["ecr:DescribeImages","ecr:BatchGetImage","ecr:GetDownloadUrlForLayer","ecr:BatchCheckLayerAvailability",
+             "ecr:InitiateLayerUpload","ecr:UploadLayerPart","ecr:CompleteLayerUpload","ecr:PutImage"],
+             "Resource":[{"Ref":"ApiRepositoryArn"},{"Ref":"WebRepositoryArn"}]},
+            {"Effect":"Allow","Action":"ecs:RunTask","Resource":{"Fn::Sub":"arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${PlatformStack}-migrate:*"}},
+            {"Effect":"Allow","Action":["ecs:DescribeTasks","ecs:DescribeServices"],"Resource":"*"},
+            {"Effect":"Allow","Action":["rds:CreateDBSnapshot","rds:AddTagsToResource"],"Resource":[{"Ref":"DatabaseArn"},
+              {"Fn::Sub":"arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:snapshot:*release-*"}]},
+            {"Effect":"Allow","Action":["rds:DescribeDBSnapshots","rds:DescribeDBInstances"],"Resource":"*"}
+          ]}
+        }]
+      }
+    }
+  },
+  "Outputs":{"RoleArn":{"Value":{"Fn::GetAtt":["ReleaseRole","Arn"]}}}
+}

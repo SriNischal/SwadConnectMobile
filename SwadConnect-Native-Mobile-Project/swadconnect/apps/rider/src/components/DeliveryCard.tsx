@@ -1,7 +1,7 @@
 import {RiderOrderTools} from '../pages/RiderOperations';
 import {Link} from 'react-router-dom';
 import { CONNECTED, connected } from '../services/connected';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Badge, useToast } from '@swad/ui';
 import { inr } from '@swad/shared';
 import { FLOW, STATUS_LABEL } from '../data/constants';
@@ -22,6 +22,10 @@ export function DeliveryCard({ o }: { o: Delivery }) {
   async function perform(action:string,args:unknown[],demo:()=>string,message:string){
     if(busy)return;setBusy(true);setActionError('');try{if(CONNECTED){await connected.command(action,args);toast(message);}else toast(demo());}catch(e){setActionError(e instanceof Error?e.message:'Delivery update failed');}finally{setBusy(false);}
   }
+  const [clock,setClock]=useState(Date.now());
+  useEffect(()=>{if(!o.dispatchExpiresAt)return;setClock(Date.now());const id=window.setInterval(()=>setClock(Date.now()),1000);return()=>clearInterval(id);},[o.dispatchExpiresAt]);
+  const remaining=o.dispatchExpiresAt?Math.max(0,Math.ceil((o.dispatchExpiresAt-clock)/1000)):null;
+  const expired=remaining===0;
   const stage=FLOW.indexOf(o.st);
   const blocked=o.st==='req'&&!!activeDelivery(s);
 
@@ -34,7 +38,7 @@ export function DeliveryCard({ o }: { o: Delivery }) {
   };
 
   const actions={
-    req: <><button className="btn go" disabled={blocked||busy} onClick={()=>void perform('accept',[o.id],()=>s.accept(o.id),'Delivery accepted')}><RiderIcon name="check"/> Accept</button><button className="btn bad" disabled={busy} onClick={()=>void perform('reject',[o.id],()=>s.reject(o.id),'Delivery declined')}>Reject</button></>,
+    req: <><button className="btn go" disabled={blocked||busy||expired} onClick={()=>void perform('accept',[o.id],()=>s.accept(o.id),'Delivery accepted')}><RiderIcon name="check"/> Accept</button><button className="btn bad" disabled={busy||expired} onClick={()=>void perform('reject',[o.id],()=>s.reject(o.id),'Delivery declined')}>Reject</button></>,
     toRest: <><a className="btn alt" target="_blank" rel="noopener noreferrer" href={mapsLink(`${o.rest}, ${o.ra}`)} aria-label="Navigate to restaurant"><RiderIcon name="navigate"/> Navigate</a><button className="btn" disabled={busy} onClick={()=>void perform('step',[o.id,'atRest'],()=>s.step(o.id,'atRest'),'Arrival recorded')}>Reached restaurant</button></>,
     atRest: <><button className="btn" disabled={busy||(CONNECTED&&(o.kitchenReady===false||!!o.pickupRequired&&!o.pickupConfirmed))} onClick={()=>void perform('step',[o.id,'picked'],()=>s.step(o.id,'picked'),'Pickup confirmed')}><RiderIcon name="check"/> Picked up order</button>{CONNECTED&&o.pickupRequired&&<p className="m">{o.pickupConfirmed?'Kitchen has confirmed handover.':'Wait for the kitchen to confirm handover in the partner app.'}</p>}{CONNECTED&&o.kitchenReady===false&&<p className="m">Wait until the kitchen marks the order ready.</p>}</>,
     picked: <><a className="btn alt" target="_blank" rel="noopener noreferrer" href={mapsLink(`${o.ca}`)} aria-label="Navigate to customer"><RiderIcon name="navigate"/> Navigate</a><button className="btn" disabled={busy} onClick={()=>void perform('step',[o.id,'atCust'],()=>s.step(o.id,'atCust'),'Arrival recorded')}>Reached customer</button></>,
@@ -56,6 +60,7 @@ export function DeliveryCard({ o }: { o: Delivery }) {
       <div className="delivery-id"><strong>#{o.id}</strong><Badge tone={o.st==='done'?'ok':o.st==='rejected'?'bad':o.st==='req'?'warn':'ok'}>{STATUS_LABEL[o.st]}</Badge></div>
       <div className="delivery-pay"><span>Delivery pay</span><strong>{inr(o.pay.t)}</strong></div>
     </div>
+    {o.st==='req'&&remaining!==null&&<p className="m">{expired?'Offer expired. Wait for updated requests.':'Automatic offer · expires in '+remaining+' seconds'}</p>}
     {stage>=0&&<div className="delivery-progress" aria-label={`Step ${stage+1} of ${FLOW.length}: ${STATUS_LABEL[o.st]}`}>
       <div className="delivery-stage-line"><b>{STATUS_LABEL[o.st]}</b><span className="m">Step {stage+1} of {FLOW.length}</span></div>
       <div className="delivery-steps" aria-hidden="true">{FLOW.map((f,k)=><div key={f}>

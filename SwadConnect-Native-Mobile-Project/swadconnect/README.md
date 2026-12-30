@@ -207,3 +207,38 @@ See [Phase 6 implementation and deployment guide](docs/phase6-security-scalabili
 
 ### Phase 1 deployment-readiness upgrade
 See [Phase 1 deployment-readiness guide](docs/phase1-deployment-readiness.md) for migration 012, bounded customer discovery, delivery polygons, rating rollups, payment reconciliation evidence, readiness checks, test scope and deployment gates. This update retains the Phase 6 mobile project; rebuild mobile packages from the updated source.
+
+## Phase 2: production infrastructure and operations
+
+The source now includes a reference AWS staging/production platform, immutable
+container release pipeline, private media mirroring, separate migration identity,
+metrics, backups, and recovery/rollback procedures. No AWS resources are created
+by extracting the ZIP or running the normal local development commands.
+
+- Start with **[Phase 2 deployment and operations runbook](docs/phase2-deployment.md)**.
+- For local Windows development retain your existing PostgreSQL database and
+  backend/.env (including the original handover and field-encryption keys).
+  The additive migration 013 installs automatically on local startup.
+- Production intentionally disables startup migrations. The one-off migrator
+  task must complete before an image is promoted.
+- Generate the CloudFormation template with python infra/aws/generate.py;
+  python ops/validate_infra.py runs offline structural checks.
+- The four web applications and Android/iOS source remain in the same
+  workspaces. Existing Phase 1 local debug APKs still use their local API endpoints.
+  Build HTTPS native test APKs after the staging API URL is available.
+
+### Phase 3 core-workflow completion (cumulative after Phase 2)
+
+City-level opt-in automatic dispatch, merchant offer attribution/performance, and
+admin support routing/response targets are documented in
+[docs/phase3-completion.md](docs/phase3-completion.md). Apply additive migrations
+014 and 015 and run the existing background worker. No new provider dependency
+is required; policies are disabled until explicitly enabled.
+
+## Production payment integration (migration 016)
+
+The latest cumulative payment update adds live-mode safeguards, durable verified webhooks, payment/refund recovery, admin reconciliation and native HTTPS browser checkout. See [Production payment setup and go-live checklist](docs/production-payments.md). No live credentials or transactions ship with the source. Start test mode and run the background worker.
+
+## Latest provider integration update (30 December 2026)
+
+See [OTP, push notifications, Google Maps, live delivery tracking and KYC activation](docs/otp-push-maps-kyc-activation.md) for the cumulative migration, provider setup, native build and manual identity review steps. Real provider credentials, operational approval and physical-device validation are required before public launch.

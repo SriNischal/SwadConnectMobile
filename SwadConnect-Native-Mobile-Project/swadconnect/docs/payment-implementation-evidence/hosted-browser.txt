@@ -1,0 +1,4 @@
+Hosted checkout 320px PASS
+Hosted checkout 390px PASS
+Hosted checkout 768px PASS
+Hosted checkout 1440px PASS

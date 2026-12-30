@@ -12,6 +12,7 @@ from .domain import (own_restaurant, snapshot, dish_photo, customer_orders_batch
     partner_orders_batch, rider_order, admin_orders_batch, restaurant_public_batch,
     open_restaurant, rupees, CLOSED, tickets_for)
 from .security import actor
+from .support_triage import Queue,Sla,QUEUE_SQL,DUE_SQL
 from . import cache
 from .pagination import Limit, Cursor, Search, decode, page_result
 
@@ -94,7 +95,8 @@ def rider_focus(db,u,path):
         available=rows(db,"""SELECT o.* FROM orders o WHERE o.status IN ('accepted','ready') AND o.rider_id IS NULL
             AND swad_city(o.payload::jsonb->>'restaurantCity')=swad_city(?)
             AND NOT EXISTS(SELECT 1 FROM delivery_rejections d WHERE d.order_id=o.id AND d.rider_id=?)
-            ORDER BY o.id LIMIT 50""",(p["city"],uid))
+            AND NOT EXISTS(SELECT 1 FROM dispatch_offers d WHERE d.order_id=o.id AND d.rider_id=? AND d.status IN ('expired','declined','superseded'))
+            ORDER BY o.id LIMIT 50""",(p["city"],uid,uid))
     t=now()
     earnings=one(db,"""SELECT count(*) FILTER(WHERE delivered_at>?) n,
       coalesce(sum((payload::jsonb#>>'{riderPay,t}')::numeric) FILTER(WHERE delivered_at>?),0) today,
@@ -254,15 +256,27 @@ def riders_page(request:Request,limit:Limit=25,cursor:Cursor=None,q:Search=None,
         return {**page_result(records,limit,project,lambda r:str(r["id"])),"counts":counts(db,"SELECT kyc key,count(*) n FROM rider_profiles GROUP BY kyc") if order_id is None else {}}
 
 @router.get("/admin/tickets/page")
-def admin_tickets(request:Request,limit:Limit=25,cursor:Cursor=None,q:Search=None,status:Literal["open","resolved"]|None=None):
-    after=decode(cursor)
+def admin_tickets(request:Request,limit:Limit=25,cursor:Cursor=None,q:Search=None,status:Literal["open","resolved"]|None=None,
+                  queue:Queue|None=None,sla:Sla|None=None):
+    after=decode(cursor);t_now=now()
     with transaction() as db:
         actor(db,request,"admin");conditions=["t.id<?"];args=[after or MAX_ID]
         if status:conditions.append("t.status=?");args.append(status)
         if q:
             conditions.append("""position(? in lower(concat_ws(' ',u.name,CASE u.role WHEN 'partner' THEN 'Restaurant' ELSE u.role END,t.subject,t.message,t.reply,t.id::text,t.order_id::text,t.restaurant_id::text)))>0""");args.append(q.strip().lower())
-        records=rows(db,"SELECT t.*,u.name,u.role,rr.status release_status FROM tickets t JOIN users u ON u.id=t.user_id LEFT JOIN rider_release_requests rr ON rr.ticket_id=t.id WHERE "+" AND ".join(conditions)+" ORDER BY t.id DESC LIMIT ?",(*args,limit+1))
-        return {**page_result(records,limit,lambda rs:[dict(id=t["id"],who={"partner":"Restaurant","rider":"Rider","customer":"Customer"}.get(t["role"],"Customer"),name=t["name"],msg=t["subject"]+": "+t["message"],orderId=t["order_id"],restaurantId=t["restaurant_id"],releaseStatus=t["release_status"],st=t["status"],at=t["at"],reply=t["reply"]) for t in rs],lambda r:str(r["id"])),
+        if queue:conditions.append(QUEUE_SQL+"=?");args.append(queue)
+        if sla=="resolved":conditions.append("t.status='resolved'")
+        elif sla=="responded":conditions.append("t.status='open' AND coalesce(t.reply,'')<>''")
+        elif sla in ("waiting","overdue"):
+            conditions.append("t.status='open' AND coalesce(t.reply,'')='' AND "+DUE_SQL+("<=" if sla=="overdue" else ">")+"?")
+            args.append(t_now)
+        records=rows(db,"SELECT t.*,u.name,u.role,rr.status release_status,"+QUEUE_SQL+" triage_queue,"+DUE_SQL+
+            " response_due,coalesce(st.target_minutes,swad_support_target(swad_support_queue(t.subject))) target_minutes,st.note triage_note "
+            "FROM tickets t JOIN users u ON u.id=t.user_id LEFT JOIN rider_release_requests rr ON rr.ticket_id=t.id LEFT JOIN support_triage st ON st.ticket_id=t.id WHERE "+
+            " AND ".join(conditions)+" ORDER BY t.id DESC LIMIT ?",(*args,limit+1))
+        return {**page_result(records,limit,lambda rs:[dict(id=t["id"],who={"partner":"Restaurant","rider":"Rider","customer":"Customer"}.get(t["role"],"Customer"),name=t["name"],msg=t["subject"]+": "+t["message"],orderId=t["order_id"],restaurantId=t["restaurant_id"],releaseStatus=t["release_status"],st=t["status"],at=t["at"],reply=t["reply"],
+            triageQueue=t["triage_queue"],responseDueAt=t["response_due"],targetMinutes=t["target_minutes"],triageNote=t["triage_note"],
+            responseStatus="resolved" if t["status"]=="resolved" else "responded" if t["reply"] else "overdue" if t["response_due"]<=t_now else "waiting") for t in rs],lambda r:str(r["id"])),
             "counts":counts(db,"SELECT status key,count(*) n FROM tickets GROUP BY status")}
 
 @router.get("/partner/menu/page")

@@ -15,6 +15,7 @@ export interface Delivery {
   pay: RiderPay;
   cod: boolean;
   amt: number; // cash to collect
+  dispatchExpiresAt?:number|null;
   assignmentReleased?:boolean;
   codeRetryAt?:number|null;
   kitchenReady?:boolean;

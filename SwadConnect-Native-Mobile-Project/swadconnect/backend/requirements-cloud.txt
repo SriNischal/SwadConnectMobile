@@ -1,0 +1,2 @@
+# Only required in AWS container image; local/dev remains independent of AWS.
+boto3>=1.40,<2

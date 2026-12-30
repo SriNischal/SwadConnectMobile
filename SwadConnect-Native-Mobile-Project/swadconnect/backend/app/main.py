@@ -32,24 +32,50 @@ from app.connected.phase3 import router as phase3
 from app.connected.customer_ops import router as customer_ops
 from app.connected.partner_ops import router as partner_ops
 from app.connected.rider_ops import router as rider_ops
+from app.connected.kyc import router as kyc
+from app.connected.maps import router as maps
 from app.connected.admin_ops import router as admin_ops
 from app.connected.phase1 import router as phase1
-from app.connected import cache
+from app.connected.dispatch import router as dispatch
+from app.connected.promotion_analytics import router as promotion_analytics
+from app.connected.support_triage import router as support_triage
+from app.connected import cache, telemetry
+from app.connected.db import required_versions
 from app.connected.scale_config import postgis_enabled
 
 @asynccontextmanager
 async def lifespan(app):
+    from app.connected.scale_config import enabled
+    if os.getenv("SWAD_ENVIRONMENT") in ("staging","production"):
+        if not (os.getenv("SWAD_HANDOVER_SECRET") or os.getenv("SWAD_HANDOVER_KEY_BASE64")):
+            raise RuntimeError("Shared handover key required in cloud deployments")
+        from app.connected.domain import handover_key
+        handover_key()
     initialize()
     field_crypto.key() # fail fast for malformed configured keys
     if enabled("SWAD_REQUIRE_DOCUMENT_ENCRYPTION") and field_crypto.key() is None:raise RuntimeError("Document encryption requires SWAD_FIELD_ENCRYPTION_KEY")
     if enabled("SWAD_ADMIN_MFA_REQUIRED") and field_crypto.key() is None:raise RuntimeError("Admin MFA requires SWAD_FIELD_ENCRYPTION_KEY")
     hub=Hub();app.state.realtime=hub
     task=asyncio.create_task(hub.listen())
+    async def sample():
+        from app.connected.db import get_pool
+        while True:
+            try:
+                stats=get_pool().get_stats()
+                telemetry.emit("api_runtime",{"OpenWebSockets":hub.open_count,
+                    "RealtimeConnected":int(hub.connected),"PoolSize":stats.get("pool_size",0),
+                    "PoolAvailable":stats.get("pool_available",0),"PoolWaiting":stats.get("requests_waiting",0)})
+            except Exception:pass
+            await asyncio.sleep(30)
+    sampler=asyncio.create_task(sample()) if enabled("SWAD_TELEMETRY_ENABLED") else None
     try:
         try:await asyncio.wait_for(hub.started.wait(),timeout=3)
         except asyncio.TimeoutError:pass  # polling fallback remains available
         yield
     finally:
+        if sampler:
+            sampler.cancel()
+            with suppress(asyncio.CancelledError):await sampler
         hub.stop.set()
         with suppress(asyncio.CancelledError):await task
         shutdown()
@@ -76,13 +102,19 @@ def create_app():
         if api and not excluded and request.method in ("GET","POST","PUT","PATCH","DELETE") and not await run_in_threadpool(check_ip,request):
             response=JSONResponse({"detail":"Too many requests. Please retry shortly."},429,headers={"Retry-After":"60"})
         else:
-            response=await call_next(request)
+            try:response=await call_next(request)
+            except Exception as exc:
+                if not enabled("SWAD_TELEMETRY_ENABLED"):raise
+                logging.getLogger("swad.api").error("request_id=%s failure=%s",rid,type(exc).__name__)
+                response=JSONResponse({"detail":"Internal server error"},500)
         response.headers["X-Request-ID"]=rid
         response.headers["X-Content-Type-Options"]="nosniff"
         response.headers["X-Frame-Options"]="DENY"
         response.headers["Referrer-Policy"]="no-referrer"
         if enabled("SWAD_HSTS_ENABLED"):response.headers["Strict-Transport-Security"]="max-age=31536000"
-        if api and not excluded:
+        if api:
+            telemetry.request_event(request,rid,response.status_code,(time.perf_counter()-start)*1000)
+        if api and not excluded and not enabled("SWAD_TELEMETRY_ENABLED"):
             route=getattr(request.scope.get("route"),"path","unmatched")
             logging.getLogger("swad.api").info("request_id=%s method=%s route=%s status=%s duration_ms=%.1f",rid,request.method,route,response.status_code,(time.perf_counter()-start)*1000)
         if request.url.path.startswith("/api"):
@@ -92,10 +124,18 @@ def create_app():
                 response.headers["Cache-Control"]="no-store"
             response.headers["X-Content-Type-Options"]="nosniff"
         return response
+    @app.get("/live",include_in_schema=False)
+    def live():
+        return {"status":"alive"}
+
+    @app.get("/version",include_in_schema=False)
+    def version():
+        return {"release":os.getenv("SWAD_RELEASE","local"),"environment":os.getenv("SWAD_ENVIRONMENT","local")}
+
     @app.get("/health",tags=["Health"])
     def health():
         with transaction() as db: one(db,"SELECT 1")
-        return {"status":"ok","database":"postgresql","environment":"local-connected","redis":cache.status(),"postgis":"enabled" if postgis_enabled() else "disabled","realtime":"listening" if app.state.realtime.connected else "fallback"}
+        return {"status":"ok","database":"postgresql","environment":os.getenv("SWAD_ENVIRONMENT","local-connected"),"redis":cache.status(),"postgis":"enabled" if postgis_enabled() else "disabled","realtime":"listening" if app.state.realtime.connected else "fallback"}
     @app.get("/ready",tags=["Health"])
     def ready():
         # Deployment probes fail closed on declared required dependencies. Local
@@ -104,7 +144,7 @@ def create_app():
         try:
             with transaction() as db:
                 checks["database"]=bool(one(db,"SELECT 1"))
-                checks["schema"]=bool(one(db,"SELECT 1 FROM swad_schema_migrations WHERE version=12"))
+                checks["schema"]=required_versions() <= {r["version"] for r in db.execute("SELECT version FROM swad_schema_migrations")}
                 if enabled("SWAD_PHASE1_REQUIRE_POSTGIS"):
                     checks["postgis"]=postgis_enabled() and bool(one(db,"SELECT 1 FROM pg_extension WHERE extname='postgis'"))
                 if enabled("SWAD_PHASE1_REQUIRE_WORKER"):
@@ -122,9 +162,14 @@ def create_app():
     app.include_router(views,prefix="/api/v1")
     app.include_router(phase3,prefix="/api/v1")
     app.include_router(phase1,prefix="/api/v1")
+    app.include_router(dispatch,prefix="/api/v1")
+    app.include_router(promotion_analytics,prefix="/api/v1")
+    app.include_router(support_triage,prefix="/api/v1")
     app.include_router(customer_ops,prefix="/api/v1")
     app.include_router(partner_ops,prefix="/api/v1")
     app.include_router(rider_ops,prefix="/api/v1")
+    app.include_router(kyc,prefix="/api/v1")
+    app.include_router(maps,prefix="/api/v1")
     app.include_router(admin_ops,prefix="/api/v1")
     app.include_router(realtime,prefix="/api/v1")
     app.include_router(router,prefix="/api/v1")

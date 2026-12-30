@@ -1,8 +1,13 @@
-data/
-.venv/
-__pycache__/
-**/__pycache__/
-.pytest_cache/
+# Keep credentials, databases and development artifacts outside build context.
 .env
-*.sqlite3
-*.handover.key
+.env.*
+!.env.example
+.venv
+data
+private
+**/__pycache__
+**/*.pyc
+**/*.key
+**/*.pem
+**/*firebase-service-account*.json
+.pytest_cache

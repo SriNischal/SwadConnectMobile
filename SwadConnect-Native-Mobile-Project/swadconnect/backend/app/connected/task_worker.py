@@ -2,11 +2,12 @@
 
 The Postgres queue survives Redis and worker loss. Claims use short READ COMMITTED
 transactions, SKIP LOCKED, fencing tokens, capped retries and leases. Run multiple workers
-if desired; only one claims a given job. Financial mutations are deliberately not queued; reconciliation collects read-only evidence.
+if desired; only one claims a given job. Payment recovery runs separately; it never submits a provider charge or refund.
 """
 import logging
 import time
 import uuid
+from threading import Thread, Event
 from contextlib import contextmanager
 from .db import get_pool,DB,now,one,rows,initialize,shutdown
 
@@ -51,6 +52,9 @@ def maintenance():
     t=now()
     # Bounded batches keep cleanup transactions small. Re-run safely after a crash.
     with job_transaction() as db:
+        db.execute("""DELETE FROM rider_locations WHERE order_id IN (SELECT order_id FROM rider_locations WHERE recorded_at<? LIMIT ?)""",(t-120000,BATCH))
+        db.execute("""UPDATE rider_tracking_sessions SET active=FALSE WHERE order_id IN (SELECT order_id FROM rider_tracking_sessions WHERE active AND expires_at<=? LIMIT ?)""",(t,BATCH))
+        db.execute("""DELETE FROM rider_tracking_sessions WHERE order_id IN (SELECT s.order_id FROM rider_tracking_sessions s JOIN orders o ON o.id=s.order_id WHERE NOT s.active AND s.expires_at<? AND o.status IN ('cancelled','rejected','delivered') LIMIT ?)""",(t-86400000,BATCH))
         db.execute("""DELETE FROM push_devices WHERE token IN (
           SELECT d.token FROM push_devices d LEFT JOIN sessions s ON s.digest=d.session_digest
           WHERE s.digest IS NULL OR s.expires<=? LIMIT ?)""",(t,BATCH))
@@ -94,14 +98,37 @@ def run_once():
 def main():
     logging.basicConfig(level=logging.INFO)
     initialize()
+    last_sample=0
+    last_dispatch=0
+    stop_payments=Event()
+    from .payment_worker import loop as payment_loop
+    payment_thread=Thread(target=payment_loop,args=(stop_payments,),name="payment-recovery",daemon=True)
+    payment_thread.start()
     log.info("SwadConnect background worker ready")
     try:
         while True:
-            try:time.sleep(.1 if run_once() else 2)
+            try:
+                worked=run_once()
+                if time.monotonic()-last_dispatch>=15:
+                    from .dispatch import tick
+                    tick()
+                    last_dispatch=time.monotonic()
+                if time.monotonic()-last_sample>=30:
+                    from .telemetry import worker_metrics
+                    from .media_store import mirror_batch, mirror_documents, delete_batch
+                    worker_metrics()
+                    mirror_batch()
+                    mirror_documents()
+                    delete_batch()
+                    last_sample=time.monotonic()
+                time.sleep(.1 if worked else 2)
             except Exception as exc:
                 log.warning("Queue unavailable (%s); retrying",type(exc).__name__)
                 time.sleep(5)
     except KeyboardInterrupt:pass
-    finally:shutdown()
+    finally:
+        stop_payments.set()
+        payment_thread.join(timeout=60)
+        shutdown()
 
 if __name__=="__main__":main()

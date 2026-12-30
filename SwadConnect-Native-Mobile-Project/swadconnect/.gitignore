@@ -55,3 +55,19 @@ mobile-output/
 **/ios/**/xcuserdata/
 **/ios/**/.build/
 **/ios/capacitor-cordova-ios-plugins/
+
+# Phase 2: never commit deployment secrets, backups, cloud CLI profiles or generated artifacts.
+*.dump
+*.backup
+*.pem
+*.key
+*.tfstate*
+.aws/
+ops/out/
+deploy/out/
+.env.cloud
+
+# Provider configurations (corporate account/private deployment only)
+**/google-services.json
+**/GoogleService-Info.plist
+**/*firebase-service-account*.json

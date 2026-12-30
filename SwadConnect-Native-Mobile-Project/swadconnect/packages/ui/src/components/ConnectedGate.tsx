@@ -6,7 +6,7 @@ import { Modal } from './Modal';
 import { PhoneVerification } from './PhoneVerification';
 import { AccountSecurity } from './AccountSecurity';
 import { CustomerPhoneRegistration } from './CustomerPhoneRegistration';
-import { NotificationPanel } from './NotificationPanel';
+import { NotificationPanel, useNativePushRefresh } from './NotificationPanel';
 
 type Props={client:ConnectedClient;apply:(s:ServerState,initial:boolean)=>void;reset:()=>void;children:ReactNode};
 type Shop={id:number;name:string;status:string};
@@ -21,6 +21,7 @@ function ActiveGate({client,apply,reset,children}:Props){
   const [loadedPath,setLoadedPath]=useState('');
   const [signed,setSigned]=useState(client.signedIn);
   const [ready,setReady]=useState(false);
+  useNativePushRefresh(client,signed);
   const [register,setRegister]=useState(false);
   const [phoneRegistration,setPhoneRegistration]=useState(false);
   const [authMode,setAuthMode]=useState<'otp'|'reset'|null>(null);

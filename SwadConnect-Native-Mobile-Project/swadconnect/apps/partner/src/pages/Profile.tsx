@@ -1,8 +1,9 @@
+import { runtimeConfig } from '@swad/shared';
 import { canUseDeviceLocation,currentDevicePosition } from '@swad/shared';
 import { Link } from 'react-router-dom';
 import { CONNECTED, connected } from '../services/connected';
 import { useState } from 'react';
-import { Field, Switch, useToast, loadGoogleMaps } from '@swad/ui';
+import { Field, Switch, useToast, loadGoogleMaps, useIntegrationStatus } from '@swad/ui';
 import { usePartner } from '../store/usePartnerStore';
 import type { RestaurantProfile } from '../types';
 import { PartnerHeading, PartnerSection } from '../components/PartnerUI';
@@ -23,12 +24,17 @@ export default function Profile() {
   const [logoBusy,setLogoBusy]=useState(false);
   const [mapStatus,setMapStatus]=useState('');
   const [locating,setLocating]=useState(false);
-  const mapKey=import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+  const mapKey=(runtimeConfig().googleMapsKey || import.meta.env.VITE_GOOGLE_MAPS_API_KEY);
+  const integrations=useIntegrationStatus(connected);
   async function geocodeKitchen(){
     if(!p.street.trim()||!p.city.trim()||!p.area.trim()){setMapStatus('Enter street, area and city first.');return;}
     const address=[p.street,p.area,p.city,p.pin,'India'].filter(Boolean).join(', ');
     setLocating(true);setMapStatus('Finding kitchen address…');
     try{
+      if(integrations?.places){
+        const point=await connected.request<{location:{coordinates:{lat:number;lng:number}};formattedAddress:string}>('/maps/geocode',{address});
+        setP(old=>({...old,coordinates:point.location.coordinates}));setMapStatus('Matched '+point.formattedAddress+'. Verify the pin before saving.');return;
+      }
       const maps=await loadGoogleMaps(mapKey);
       const lib=await maps.importLibrary('geocoding') as {Geocoder:new()=>{geocode:(o:{address:string;region:string})=>Promise<{results:{formatted_address:string;geometry:{location:{lat:()=>number;lng:()=>number}}}[]}>}};
       const result=await new lib.Geocoder().geocode({address,region:'IN'});
@@ -92,7 +98,7 @@ export default function Profile() {
           <Field label="Area" span="h4" {...bind('area')} />
           <Field label="City" span="h4" {...bind('city')} />
           <Field label="Pincode" span="h4" {...bind('pin')} />
-          {CONNECTED&&<><div className="f h6"><label className="lab">Latitude (optional)<input type="number" step="any" min={-90} max={90} value={p.coordinates?.lat??''} onChange={e=>setP({...p,coordinates:e.target.value?{lat:Number(e.target.value),lng:p.coordinates?.lng??0}:null})}/></label></div><div className="f h6"><label className="lab">Longitude (optional)<input type="number" step="any" min={-180} max={180} value={p.coordinates?.lng??''} onChange={e=>setP({...p,coordinates:e.target.value?{lng:Number(e.target.value),lat:p.coordinates?.lat??0}:null})}/></label></div><p className="m f">Provide accurate kitchen coordinates for nearest-first delivery searches. Without a pin, delivery is limited to the same locality.</p><div className="f sc-feature-actions"><button type="button" className="btn alt" disabled={locating} onClick={useKitchenGps}>Use kitchen GPS</button>{mapKey&&<button type="button" className="btn alt" disabled={locating} onClick={()=>void geocodeKitchen()}>Find address on Google Maps</button>}{p.coordinates&&<a className="btn alt" target="_blank" rel="noreferrer" href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(p.coordinates.lat+','+p.coordinates.lng)}>Verify pin</a>}{p.coordinates&&<button type="button" className="btn alt" onClick={()=>{setP(old=>({...old,coordinates:null}));setMapStatus('Kitchen pin cleared.')}}>Clear pin</button>}</div>{mapStatus&&<p className="m f" role="status">{mapStatus}</p>}</>}
+          {CONNECTED&&<><div className="f h6"><label className="lab">Latitude (optional)<input type="number" step="any" min={-90} max={90} value={p.coordinates?.lat??''} onChange={e=>setP({...p,coordinates:e.target.value?{lat:Number(e.target.value),lng:p.coordinates?.lng??0}:null})}/></label></div><div className="f h6"><label className="lab">Longitude (optional)<input type="number" step="any" min={-180} max={180} value={p.coordinates?.lng??''} onChange={e=>setP({...p,coordinates:e.target.value?{lng:Number(e.target.value),lat:p.coordinates?.lat??0}:null})}/></label></div><p className="m f">Provide accurate kitchen coordinates for nearest-first delivery searches. Without a pin, delivery is limited to the same locality.</p><div className="f sc-feature-actions"><button type="button" className="btn alt" disabled={locating} onClick={useKitchenGps}>Use kitchen GPS</button>{(mapKey||integrations?.places)&&<button type="button" className="btn alt" disabled={locating} onClick={()=>void geocodeKitchen()}>Find address on Google Maps</button>}{p.coordinates&&<a className="btn alt" target="_blank" rel="noreferrer" href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(p.coordinates.lat+','+p.coordinates.lng)}>Verify pin</a>}{p.coordinates&&<button type="button" className="btn alt" onClick={()=>{setP(old=>({...old,coordinates:null}));setMapStatus('Kitchen pin cleared.')}}>Clear pin</button>}</div>{mapStatus&&<p className="m f" role="status">{mapStatus}</p>}</>}
         </div>
       </section>
       <section className="card partner-panel partner-profile-clock">

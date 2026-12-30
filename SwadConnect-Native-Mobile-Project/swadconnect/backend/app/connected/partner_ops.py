@@ -7,7 +7,7 @@ import json
 import warnings
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field
 from PIL import Image, UnidentifiedImageError
@@ -47,6 +47,7 @@ class TicketBody(BaseModel):
 class DocumentBody(BaseModel):
     kind:DocKind
     image_base64:str=Field(min_length=8,max_length=4194304)
+    consent:bool=False
 
 class ReviewBody(BaseModel):
     version:int=Field(ge=1)
@@ -74,9 +75,14 @@ def snapshot_order_policy(db,rid,oid,created,placed):
         db.execute("UPDATE orders SET accept_deadline=?,pickup_required=? WHERE id=?",(deadline,policy["pickupRequired"],oid))
 
 def enforce_document_review(db,r):
-    d=one(db,"SELECT status,identity_digest FROM restaurant_verification_documents WHERE restaurant_id=? AND kind='fssai'",(r["id"],))
-    if d and (d["status"]!="approved" or d["identity_digest"]!=identity_digest(r)):
-        fail("Review the current submitted FSSAI document before marking the restaurant verified.",409)
+    from .kyc import required
+    docs=rows(db,"SELECT kind,status,identity_digest,image_encrypted FROM restaurant_verification_documents WHERE restaurant_id=?",(r["id"],))
+    current={d["kind"]:d for d in docs}
+    kinds=("fssai","business_registration") if required() else ("fssai",)
+    for kind in kinds:
+        d=current.get(kind)
+        if (required() and (not d or not d["image_encrypted"])) or (d and (d["status"]!="approved" or d["identity_digest"]!=identity_digest(r))):
+            fail("Review current restaurant business documents before approval or accepting orders.",409)
 
 def expire_due_orders(t=None,limit=50):
     """Worker-driven expiration: only opted-in, still-unaccepted orders.
@@ -191,6 +197,7 @@ def create_ticket(restaurant_id:int,body:TicketBody,request:Request):
         return public_ticket(one(db,"SELECT * FROM tickets WHERE id=?",(tid,)))
 
 from .field_crypto import encrypt_document, decrypt_document
+from .media_store import document_content
 
 def sanitized_image(raw):
     """Accept only bounded JPEG/PNG; re-encode pixels and discard all metadata."""
@@ -224,7 +231,8 @@ def doc_meta(d,r):
 
 def verification_view(db,r):
     docs=rows(db,"SELECT kind,version,status,submitted_at,reviewed_at,review_note,identity_digest FROM restaurant_verification_documents WHERE restaurant_id=? ORDER BY kind",(r["id"],))
-    return dict(restaurantStatus=r["status"],licenceReference=load(r["profile"]).get("fssaiNumber",""),docsChecked=bool(r["docs_checked"]),documents=[doc_meta(d,r) for d in docs])
+    from .kyc import required
+    return dict(requiredKinds=["fssai","business_registration"] if required() else ["fssai"],documentReviewRequired=required(),restaurantStatus=r["status"],licenceReference=load(r["profile"]).get("fssaiNumber",""),docsChecked=bool(r["docs_checked"]),documents=[doc_meta(d,r) for d in docs])
 
 @router.get(P+"/documents")
 def partner_documents(restaurant_id:int,request:Request):
@@ -240,16 +248,19 @@ def upload_document(restaurant_id:int,body:DocumentBody,request:Request):
         _,r=scope(db,request,restaurant_id)
         identity=identity_digest(r)
         if body.kind=="fssai" and not load(r["profile"]).get("fssaiNumber"):fail("Save the FSSAI licence reference in your profile first",409)
+    from .kyc import required
+    if required() and not body.consent:fail("Confirm consent for manual review of redacted business documents")
     image=sanitized_image(body.image_base64)
     with transaction(True) as db:
         u,r=scope(db,request,restaurant_id)
         if identity!=identity_digest(r):fail("Restaurant identity changed. Refresh and upload again.",409)
         image_value,encrypted=encrypt_document(image,r["id"],body.kind)
+        if required() and not encrypted:fail("Secure document encryption is not configured",503)
         db.execute("""INSERT INTO restaurant_verification_documents(restaurant_id,kind,version,identity_digest,image,image_encrypted,status,submitted_at)
             VALUES(?,?,1,?,?,?,'pending',?) ON CONFLICT(restaurant_id,kind) DO UPDATE SET version=restaurant_verification_documents.version+1,
             identity_digest=excluded.identity_digest,image=excluded.image,image_encrypted=excluded.image_encrypted,status='pending',submitted_at=excluded.submitted_at,
             reviewed_at=NULL,reviewer_id=NULL,review_note=''""",(r["id"],body.kind,identity,image_value,encrypted,now()))
-        if body.kind=="fssai":db.execute("UPDATE restaurants SET docs_checked=0 WHERE id=?",(r["id"],))
+        if body.kind=="fssai" or required():db.execute("UPDATE restaurants SET docs_checked=0,status=CASE WHEN status='approved' THEN 'pending' ELSE status END,accepting=0 WHERE id=?",(r["id"],))
         audit(db,u["id"],f"Restaurant #{r['id']}: submitted {body.kind} document for review")
         return verification_view(db,restaurant(db,r["id"]))
 
@@ -259,14 +270,15 @@ def admin_documents(restaurant_id:int,request:Request):
         actor(db,request,"admin");return verification_view(db,restaurant(db,restaurant_id))
 
 @router.get(A+"/documents/{kind}/image")
-def admin_document_image(restaurant_id:int,kind:DocKind,request:Request,version:Annotated[int,Query(ge=1)]):
+def admin_document_image(restaurant_id:int,kind:DocKind,request:Request,response:Response,version:Annotated[int,Query(ge=1)]):
     throttle(request,"admin-doc-view",30)
     with transaction(True) as db:
         u=actor(db,request,"admin");r=restaurant(db,restaurant_id)
         d=one(db,"SELECT * FROM restaurant_verification_documents WHERE restaurant_id=? AND kind=? AND version=?",(r["id"],kind,version))
         if not d:fail("Document changed or not found",404)
         audit(db,u["id"],f"Admin viewed restaurant #{r['id']} {kind} document version {version}")
-        return {"imageData":"data:image/jpeg;base64,"+base64.b64encode(decrypt_document(d["image"],d["image_encrypted"],r["id"],kind)).decode("ascii")}
+        response.headers["Cache-Control"]="private, no-store"
+        return {"imageData":"data:image/jpeg;base64,"+base64.b64encode(decrypt_document(document_content(d),d["image_encrypted"],r["id"],kind)).decode("ascii")}
 
 @router.post(A+"/documents/{kind}/review")
 def admin_document_review(restaurant_id:int,kind:DocKind,body:ReviewBody,request:Request):
@@ -278,7 +290,12 @@ def admin_document_review(restaurant_id:int,kind:DocKind,body:ReviewBody,request
         if not d or d["version"]!=body.version or d["status"]!="pending":fail("Document changed or already reviewed",409)
         if d["identity_digest"]!=identity_digest(r):fail("Restaurant identity changed. Request a current document.",409)
         db.execute("UPDATE restaurant_verification_documents SET status=?,reviewed_at=?,reviewer_id=?,review_note=? WHERE restaurant_id=? AND kind=?",(body.decision,now(),u["id"],note,r["id"],kind))
-        if kind=="fssai":db.execute("UPDATE restaurants SET docs_checked=? WHERE id=?",(int(body.decision=="approved"),r["id"]))
+        from .kyc import required
+        if required():
+            docs=rows(db,"SELECT kind,status,identity_digest,image_encrypted FROM restaurant_verification_documents WHERE restaurant_id=?",(r["id"],))
+            valid=all(any(d["kind"]==k and d["status"]=="approved" and d["identity_digest"]==identity_digest(r) and d["image_encrypted"] for d in docs) for k in ("fssai","business_registration"))
+            db.execute("UPDATE restaurants SET docs_checked=? WHERE id=?",(int(valid),r["id"]))
+        elif kind=="fssai":db.execute("UPDATE restaurants SET docs_checked=? WHERE id=?",(int(body.decision=="approved"),r["id"]))
         notify(db,r["owner_id"],"Business document reviewed",f"{kind.replace('_',' ')} document: {body.decision}. Check Business tools.",scope=r["id"])
         audit(db,u["id"],f"Admin: restaurant #{r['id']} {kind} document {body.decision}, version {body.version}")
         return verification_view(db,restaurant(db,r["id"]))

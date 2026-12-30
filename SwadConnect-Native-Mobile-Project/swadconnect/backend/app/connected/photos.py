@@ -17,6 +17,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .db import now, one, transaction, load, public_read
 from .validation import fail
+from . import media_store
 
 PATH = "/api/v1/catalogue-images/"
 REFERENCE = re.compile(r"/api/v1/catalogue-images/([a-f0-9]{32})")
@@ -102,10 +103,15 @@ def remove_unused_photo(db, restaurant_id, previous):
 def catalogue_image(image_id: str,request:Request):
     if not re.fullmatch(r"[a-f0-9]{32}", image_id):
         raise HTTPException(404, "Photo not found")
-    photo=public_read(lambda db:one(db,"SELECT content,digest FROM catalogue_photos WHERE id=?",(image_id,)))
+    with transaction() as db:photo=one(db,"SELECT id,digest,object_key FROM catalogue_photos WHERE id=?",(image_id,))
     if not photo:
         raise HTTPException(404, "Photo not found")
     tag='"'+photo["digest"]+'"'
     headers={"Cache-Control":"public, max-age=300","X-Content-Type-Options":"nosniff","ETag":tag}
     if request.headers.get("if-none-match")==tag:return Response(status_code=304,headers=headers)
-    return Response(content=bytes(photo["content"]),media_type="image/jpeg",headers=headers)
+    content=media_store.read_object(photo)
+    if content is None:
+        stored=public_read(lambda db:one(db,"SELECT content FROM catalogue_photos WHERE id=? AND digest=?",(image_id,photo["digest"])))
+        if not stored:raise HTTPException(404,"Photo not found")
+        content=bytes(stored["content"])
+    return Response(content=content,media_type="image/jpeg",headers=headers)

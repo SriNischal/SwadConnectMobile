@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>SwadConnect secure checkout</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:1rem/1.55 system-ui,sans-serif;background:#fff9f3;color:#25201b;padding:clamp(1rem,5vw,3rem)}main{max-width:28rem;margin:5vh auto;background:white;border:1px solid #ecded2;border-radius:1.5rem;padding:1.5rem;box-shadow:0 8px 32px #66330012}h1{font-size:1.5rem;margin:.25rem 0}small{color:#645b54}button{width:100%;min-height:48px;border:0;background:#b7430a;color:#fff;border-radius:.75rem;font:inherit;font-weight:700;cursor:pointer}button:disabled{opacity:.55;cursor:default}button:focus-visible{outline:3px solid #1a68b6;outline-offset:3px}#amount{font-size:1.65rem;font-weight:700}#mode{color:#88450e;font-weight:700}
+</style>
+</head>
+<body><main>
+<small>SwadConnect · Secure payment</small><h1>Complete your food order</h1>
+<p id="mode"></p><p id="amount"></p><p id="message" role="status" aria-live="polite">Checking your payment session…</p>
+<button id="pay" disabled>Continue to Razorpay</button>
+<p><small>Payment information is entered only in Razorpay. After paying, return to the SwadConnect app and check your payment status. Do not pay again if money was debited.</small></p>
+</main>
+<script>
+"use strict";
+const ticket=location.hash.slice(1);
+history.replaceState(null,"",location.pathname);
+const button=document.getElementById("pay"),message=document.getElementById("message");
+let config;
+const show=text=>message.textContent=text;
+async function post(path,body){
+ const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ticket,...body}),cache:"no-store",credentials:"omit"});
+ if(!response.ok)throw Error("Unable to verify checkout. Return to the app and check your payment history.");
+ return response.json();
+}
+async function start(){
+ if(!/^[A-Za-z0-9_-]{43}$/.test(ticket)){show("Checkout link expired. Return to SwadConnect.");return;}
+ try{
+  config=await post("mobile-config",{});
+  if(!config.canCheckout){show(config.status==="completed"?"Payment confirmed. Return to the app for your order.":"Payment is being checked. Return to the app and check status before trying again.");return;}
+  document.getElementById("amount").textContent=new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR"}).format(config.amount/100);
+  document.getElementById("mode").textContent=config.providerMode==="live"?"Live payment":"Test payment — no real charge";
+  const script=document.createElement("script");script.src="https://checkout.razorpay.com/v1/checkout.js";
+  script.onload=()=>{if(window.Razorpay){button.disabled=false;show("Continue to the secure payment provider.");}else show("Checkout could not load.");};
+  script.onerror=()=>show("Checkout could not load. Return to SwadConnect and retry the same payment.");
+  document.head.append(script);
+ }catch(e){show(e.message);}
+}
+button.addEventListener("click",()=>{
+ if(!config||!window.Razorpay)return;
+ button.disabled=true;
+ try{
+  const checkout=new Razorpay({key:config.keyId,amount:config.amount,currency:config.currency,order_id:config.gatewayOrderId,name:"SwadConnect",description:"Food order",
+   handler:async result=>{
+    show("Verifying with the payment provider…");
+    try{const verified=await post("mobile-verify",result);show(verified.status==="completed"?"Payment confirmed. Return to SwadConnect and check your order.":"Payment needs review. Return to SwadConnect. Do not pay again.");}
+    catch(e){show("Payment not yet confirmed. Return to the app and check status. Do not pay again.");}
+   },modal:{ondismiss:()=>show("Checkout closed. Return to the app and check status before retrying.")}});
+  checkout.open();
+ }catch(e){show("Checkout unavailable. Return to the app.");}
+});
+start();
+</script>
+</body></html>

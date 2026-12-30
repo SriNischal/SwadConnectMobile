@@ -97,3 +97,7 @@ See [Connected integration guide](../docs/connected-integrations.md) for configu
 ## Phase 4 customer operations
 
 See [customer operations guide](../docs/phase4-customer-operations.md) for migration 007, APIs, verification, upgrade instructions and launch limitations. The new API routes are under /api/v1/customer/operations and /api/v1/auth/customer-registration; existing role APIs are unchanged. Account deletion requests are durable manual-review cases, not immediate data erasure.
+
+## Production payment integration
+
+See [payment configuration, APIs, recovery and production release checklist](../docs/production-payments.md). Run the existing task worker alongside the API.

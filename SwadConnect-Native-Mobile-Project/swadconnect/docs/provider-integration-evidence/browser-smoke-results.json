@@ -1,0 +1,46 @@
+[
+  {
+    "role": "admin",
+    "widths": [
+      320,
+      390,
+      768,
+      1440
+    ],
+    "status": "PASS",
+    "checks": "New role screen, viewport widths, notification inbox, no page exceptions"
+  },
+  {
+    "role": "partner",
+    "widths": [
+      320,
+      390,
+      768,
+      1440
+    ],
+    "status": "PASS",
+    "checks": "New role screen, viewport widths, notification inbox, no page exceptions"
+  },
+  {
+    "role": "rider",
+    "widths": [
+      320,
+      390,
+      768,
+      1440
+    ],
+    "status": "PASS",
+    "checks": "New role screen, viewport widths, notification inbox, no page exceptions"
+  },
+  {
+    "role": "customer",
+    "widths": [
+      320,
+      390,
+      768,
+      1440
+    ],
+    "status": "PASS",
+    "checks": "New role screen, viewport widths, notification inbox, no page exceptions"
+  }
+]

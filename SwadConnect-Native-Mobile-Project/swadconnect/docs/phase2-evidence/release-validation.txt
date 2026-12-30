@@ -1,0 +1,9 @@
+First release failed; disabling services. No database rollback attempted.
+Schema remains forward-migrated. Snapshot retained: snap
+...Deployment verification failed; reverting application task definitions only.
+Schema remains forward-migrated. Snapshot retained: snap
+.
+----------------------------------------------------------------------
+Ran 4 tests in 0.012s
+
+OK
