@@ -12,6 +12,8 @@ from .scale_config import enabled
 def required():return enabled("SWAD_ADMIN_MFA_REQUIRED")
 def factor(db,uid):return one(db,"SELECT * FROM admin_mfa WHERE user_id=?",(uid,))
 def protected(db,user):
+    from .staff_policy import managed
+    if user["role"] in ("admin","partner") and managed(db,user["id"]):return True
     if user["role"]!="admin":return False
     rec=factor(db,user["id"])
     return required() or bool(rec and rec["enabled"])

@@ -83,12 +83,22 @@ def login(body:Login,request:Request):
     if not allow(peer,"password-login-ip",30) or not allow(identity,"password-login-account",10):
         raise HTTPException(429,"Too many sign-in attempts. Wait one minute.",headers={"Retry-After":"60"})
     result=None;failure="Incorrect credentials or account unavailable"
+    from .staff_policy import managed,eligible
     with transaction(True) as db:
         u=one(db,"SELECT * FROM users WHERE lower(email)=?",(email,))
         # Do equivalent password work for a missing account; no account-specific response.
         valid=verify_password(body.password,u["password"] if u else "00"*16+":"+"00"*64)
         if not u or u["blocked"] or u["role"]!=body.role or u.get("phone_only") or not valid:
             if u and u["role"]==body.role: event(db,u["id"],"sign_in_failed")
+        elif (staff:=managed(db,u["id"])) is not None:
+            if not eligible(db,staff):event(db,u["id"],"sign_in_failed")
+            else:
+                rec=mfa.factor(db,u["id"])
+                if staff["must_change_password"] or not rec or not rec["enabled"]:
+                    result=session(db,u,request,"staff_setup")
+                elif not mfa.check(db,rec,body.totp_code):
+                    failure="Enter a valid, unused authenticator code";event(db,u["id"],"mfa_failed")
+                else:result=session(db,u,request,"password_totp")
         elif mfa.protected(db,u):
             rec=mfa.factor(db,u["id"])
             if not rec or not rec["enabled"]:

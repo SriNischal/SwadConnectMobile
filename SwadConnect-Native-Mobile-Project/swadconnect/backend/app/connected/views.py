@@ -143,7 +143,10 @@ def application_view(role:Role, request:Request, path:Annotated[str,Query(max_le
                      cart_restaurant:Annotated[str|None,Query(max_length=100)]=None,ops_dashboard:bool=False,bounded_catalogue:bool=False):
     with transaction() as db:
         u=actor(db,request,role)
-        if role=="admin" and path in ("/","/orders","/customers","/restaurants","/riders","/support","/settings","/tools/zones","/tools/cash-reconciliation","/tools/scheduled-orders","/payouts","/tools/dispatch","/tools/payments","/tools/refunds","/tools/settlements","/tools/risk","/tools/order-cases","/tools/verification","/tools/privacy","/tools/audit","/tools/reports","/tools/system","/tools"):
+        if role in ("admin","partner"):
+            from .staff_policy import managed,context
+            if staff:=managed(db,u["id"]):return context(db,u,staff)
+        if role=="admin" and path in ("/","/staff-access","/orders","/customers","/restaurants","/riders","/support","/settings","/tools/zones","/tools/cash-reconciliation","/tools/scheduled-orders","/payouts","/tools/dispatch","/tools/payments","/tools/refunds","/tools/settlements","/tools/risk","/tools/order-cases","/tools/verification","/tools/privacy","/tools/audit","/tools/reports","/tools/system","/tools"):
             base=dict(signedOut=False,pendingCounts=pending(db),rests=[],riders=[],custs=[],orders=[],tickets=[],settlementRows=[],paid={})
             if path=="/" and not ops_dashboard:base["dashboard"]=dashboard(db)
             if path=="/settings":
@@ -153,7 +156,7 @@ def application_view(role:Role, request:Request, path:Annotated[str,Query(max_le
                 base.update(set=platform,admins=[dict(id=x["id"],n=x["name"],r="Admin") for x in rows(db,"SELECT id,name FROM users WHERE role='admin' AND blocked=0")],
                     log=[dict(t=x["at"],a=x["action"]) for x in rows(db,"SELECT at,action FROM audit_log ORDER BY id DESC LIMIT 300")])
             return base
-        if role=="partner" and path in ("/","/menu","/orders","/reviews","/profile","/offers","/ads","/staff","/help","/tools/inventory","/tools/scheduled-orders","/payouts","/tools/verification","/tools/handover","/tools/banking","/tools/reports","/tools/operations"):
+        if role=="partner" and path in ("/","/staff-access","/menu","/orders","/reviews","/profile","/offers","/ads","/staff","/help","/tools/inventory","/tools/scheduled-orders","/payouts","/tools/verification","/tools/handover","/tools/banking","/tools/reports","/tools/operations"):
             r,base=partner_base(db,u,restaurant_id);rid=r["id"]
             if path=="/":
                 base["overviewStats"]=partner_overview(db,rid)

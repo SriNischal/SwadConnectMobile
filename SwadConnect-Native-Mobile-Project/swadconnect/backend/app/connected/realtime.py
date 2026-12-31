@@ -121,6 +121,8 @@ def session_keys(token):
         u=one(db,"""SELECT u.id,u.role,s.auth_method FROM sessions s JOIN users u ON u.id=s.user_id
                     WHERE s.digest=? AND s.expires>? AND u.blocked=0""",(token_hash(token),now()))
         if not u or mfa.protected(db,u) and u["auth_method"]!="password_totp":return None
+        from .staff_policy import managed
+        if u["role"] in ("admin","partner") and managed(db,u["id"]):return None
         role=u["role"];uid=u["id"]
         keys={(role,"user",uid)}
         if role=="admin":keys.add((role,"all",None))

@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 const BusinessTools = lazy(() => import('./pages/BusinessTools'));
 import Layout from './components/Layout';
+const StaffAccess = lazy(() => import('./pages/StaffAccess'));
 import Overview from './pages/Overview';
 const Orders = lazy(() => import('./pages/Orders'));
 const Reviews = lazy(() => import('./pages/Reviews'));
@@ -21,6 +22,7 @@ export default function App() {
     <Suspense fallback={<main className="card" style={{padding:"1rem"}} role="status">Loading screen…</main>}>
     <Routes>
       <Route element={<Layout />}>
+        <Route path="staff-access" element={<StaffAccess />} />
         <Route index element={<Overview />} />
         <Route path="orders" element={<Orders />} />
         <Route path="reviews" element={<Reviews />} />

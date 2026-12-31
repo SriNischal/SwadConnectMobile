@@ -8,7 +8,7 @@ from .db import transaction,one,rows,now,load,dump,audit
 from .security import actor,token_hash,verify_password,password_hash,event,public_email
 from .api import throttle
 from .customer_ops import revoke_sessions
-from . import mfa,field_crypto
+from . import mfa,field_crypto,staff_policy
 from .validation import fail
 
 router=APIRouter(tags=["Phase 6 security"],dependencies=[Depends(HTTPBearer(auto_error=False))])
@@ -34,11 +34,12 @@ def status(request:Request):
         # Do not expose session digests (even hashed), user agents, raw addresses or tokens.
         sessions=rows(db,"SELECT session_id,created_at,expires,refresh_until,device,auth_method,digest FROM sessions WHERE user_id=? AND (expires>? OR refresh_until>?) ORDER BY created_at DESC LIMIT 100",(u["id"],now(),now()))
         total=one(db,"SELECT count(*) n FROM sessions WHERE user_id=? AND (expires>? OR refresh_until>?)",(u["id"],now(),now()))["n"]
-        rec=mfa.factor(db,u["id"]) if u["role"]=="admin" else None
+        staff=staff_policy.managed(db,u["id"]) if u["role"] in ("admin","partner") else None
+        rec=mfa.factor(db,u["id"]) if u["role"]=="admin" or staff else None
         return dict(sessions=[dict(id=str(s["session_id"]),createdAt=s["created_at"],expiresAt=s["expires"],renewableUntil=s["refresh_until"] or None,device=s["device"],
                        method=s["auth_method"],current=s["digest"]==current) for s in sessions],
                     activeCount=total,events=rows(db,"SELECT id,event,at FROM security_events WHERE user_id=? ORDER BY id DESC LIMIT 25",(u["id"],)),
-                    mfaEnabled=bool(rec and rec["enabled"]),mfaRequired=u["role"]=="admin" and mfa.required(),
+                    mfaEnabled=bool(rec and rec["enabled"]),mfaRequired=bool(staff or (u["role"]=="admin" and mfa.required())),managedStaff=bool(staff),
                     encryptionConfigured=field_crypto.key() is not None)
 
 @router.post("/auth/security/revoke")
@@ -62,7 +63,9 @@ def revoke(body:Revoke,request:Request):
 def mfa_start(body:Password,request:Request):
     throttle(request,"mfa-enroll",5)
     with transaction(True) as db:
-        u=actor(db,request,"admin");password_ok(u,body)
+        u=actor(db,request);
+        if u["role"]!="admin" and not staff_policy.managed(db,u["id"]):fail("Authenticator enrollment not available",403)
+        password_ok(u,body)
         rec=mfa.factor(db,u["id"])
         if rec and rec["enabled"]:fail("Authenticator already enabled. Contact the administrator for recovery.",409)
         secret=mfa.store_pending(db,u["id"])
@@ -73,7 +76,8 @@ def mfa_confirm(body:Code,request:Request):
     throttle(request,"mfa-confirm",8)
     success=False
     with transaction(True) as db:
-        u=actor(db,request,"admin")
+        u=actor(db,request)
+        if u["role"]!="admin" and not staff_policy.managed(db,u["id"]):fail("Authenticator enrollment not available",403)
         success=mfa.check(db,mfa.factor(db,u["id"]),body.code,confirm=True)
         if success:
             revoke_sessions(db,u["id"])

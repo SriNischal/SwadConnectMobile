@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import secrets
 import time
-from . import mfa
+from . import mfa,staff_policy
 from fastapi import HTTPException, Request
 from .db import now, one, insert, transaction, notify
 
@@ -57,9 +57,9 @@ def session(db, user, request=None, method="password"):
             # In-app only; do not reveal device/address details in push payloads.
             notify(db,user["id"],"Review recent sign-in","A different device category or repeated failed attempts preceded this sign-in. Review Account security if this was not you.",push=False)
     db.execute("INSERT INTO sessions(digest,user_id,expires,created_at,device,auth_method) VALUES(?,?,?,?,?,?)",
-        (token_hash(token),user["id"],t+SESSION_MS,t,label,method))
+        (token_hash(token),user["id"],t+(900000 if method=="staff_setup" else SESSION_MS),t,label,method))
     event(db,user["id"],"sign_in_"+method)
-    result={"access_token":token,"token_type":"bearer","expires_at":t+SESSION_MS,
+    result={"access_token":token,"token_type":"bearer","expires_at":t+(900000 if method=="staff_setup" else SESSION_MS),
             "user":{"id":user["id"],"name":user["name"],"role":user["role"],"email":public_email(user),"phoneOnly":bool(user.get("phone_only"))}}
     # Opt in only customer sessions. Other roles retain legacy 12-hour tokens,
     # including active rider tracking capability bindings.
@@ -79,8 +79,12 @@ def actor(db, request: Request, role=None):
                     WHERE s.digest=? AND s.expires>?""", (token_hash(header[7:]), now()))
     if not user or user["blocked"]:
         raise HTTPException(401, "Session expired or account disabled")
-    if mfa.protected(db,user) and user["session_method"]!="password_totp":
+    staff=staff_policy.managed(db,user["id"]) if user["role"] in ("admin","partner") else None
+    if staff:request.state.staff_actor=user["id"]
+    if not staff and mfa.protected(db,user) and user["session_method"]!="password_totp":
         raise HTTPException(401,"Admin authenticator sign-in required")
+    if staff and user["session_method"] not in ("staff_setup","password_totp"):
+        raise HTTPException(401,"Staff authenticator sign-in required")
     if role and user["role"] != role:
         raise HTTPException(403, "This account cannot access that application")
     if not getattr(request.state,"rate_checked",False):
@@ -88,6 +92,7 @@ def actor(db, request: Request, role=None):
         request.state.rate_checked=True
         if not check_user(request,user["id"]):
             raise HTTPException(429,"Too many requests. Please retry shortly.",headers={"Retry-After":"60"})
+    if staff:staff_policy.enforce(db,request,user,staff)
     return user
 
 

@@ -31,3 +31,5 @@ export {FinanceStatements,FinanceIncentives,FinanceBatchDetail,FinanceLines,Fina
 export {GrowthCampaigns,GrowthRewardsAdmin} from './components/GrowthCampaigns';
 export {FraudSafety,safetyKey} from './components/FraudSafety';
 export { SupportCentre,SupportConversation,SupportStatus,supportLabel,type SupportTicket } from './components/SupportCentre';
+
+export {StaffManagement} from './components/StaffManagement';

@@ -46,6 +46,8 @@ from app.connected.dispatch import router as dispatch
 from app.connected.promotion_analytics import router as promotion_analytics
 from app.connected.support_triage import router as support_triage
 from app.connected.support_ops import router as support_ops
+from app.connected.staff_management import router as staff_management
+from app.connected.staff_work import router as staff_work
 from app.connected import cache, telemetry
 from app.connected.db import required_versions
 from app.connected.scale_config import postgis_enabled
@@ -114,6 +116,17 @@ def create_app():
                 if not enabled("SWAD_TELEMETRY_ENABLED"):raise
                 logging.getLogger("swad.api").error("request_id=%s failure=%s",rid,type(exc).__name__)
                 response=JSONResponse({"detail":"Internal server error"},500)
+        if response.status_code in (403,404) and getattr(request.state,"staff_actor",None):
+            # Record the safe matched route template (not the raw URL or credentials).
+            try:
+                from app.connected.staff_policy import evt,route_tuple
+                def record_denial():
+                    with transaction(True) as tx:
+                        uid=request.state.staff_actor
+                        evt(tx,uid,uid,"access_denied" if response.status_code==403 else "resource_denied",":".join(route_tuple(request)))
+                await run_in_threadpool(record_denial)
+            except Exception:
+                logging.getLogger("swad.api").warning("Managed staff denial audit persistence unavailable")
         response.headers["X-Request-ID"]=rid
         response.headers["X-Content-Type-Options"]="nosniff"
         response.headers["X-Frame-Options"]="DENY"
@@ -163,6 +176,8 @@ def create_app():
             checks["redis"]=cache.status()=="ok"
         ok=bool(checks) and all(checks.values())
         return JSONResponse({"status":"ready" if ok else "not_ready","checks":checks},200 if ok else 503)
+    app.include_router(staff_management,prefix="/api/v1")
+    app.include_router(staff_work,prefix="/api/v1")
     app.include_router(security_ops,prefix="/api/v1")
     app.include_router(photos,prefix="/api/v1")
     app.include_router(pagination,prefix="/api/v1")

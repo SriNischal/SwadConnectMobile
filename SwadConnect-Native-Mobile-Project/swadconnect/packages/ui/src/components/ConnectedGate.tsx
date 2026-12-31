@@ -5,6 +5,7 @@ import { ToastContext, useToast } from './Toast';
 import { Modal } from './Modal';
 import { PhoneVerification } from './PhoneVerification';
 import { AccountSecurity } from './AccountSecurity';
+import { StaffWorkspace, type StaffContext } from './StaffWorkspace';
 import { GuestCatalogue } from './GuestCatalogue';
 import { CustomerPhoneRegistration } from './CustomerPhoneRegistration';
 import { NotificationPanel, useNativePushRefresh } from './NotificationPanel';
@@ -22,7 +23,8 @@ function ActiveGate({client,apply,reset,children}:Props){
   const [loadedPath,setLoadedPath]=useState('');
   const [signed,setSigned]=useState(client.signedIn);
   const [ready,setReady]=useState(false);
-  useNativePushRefresh(client,signed);
+  const [staffContext,setStaffContext]=useState<StaffContext|null>(null);
+  useNativePushRefresh(client,signed&&ready&&!staffContext);
   const [register,setRegister]=useState(false);
   const [guest,setGuest]=useState(false);
   const [phoneRegistration,setPhoneRegistration]=useState(false);
@@ -43,11 +45,11 @@ function ActiveGate({client,apply,reset,children}:Props){
   const feedback=(message:string,failed:boolean)=>{setStatus(message);setError(failed);if(failed||message==='Saved to SwadConnect')toast(message);};
   useEffect(()=>{
     client.setHandlers((s,initial)=>{
-      apply(s,initial);setLoadedPath(client.viewPath);setReady(true);setSigned(true);
+      if(s.managedStaff===true)setStaffContext(s as unknown as StaffContext);else{setStaffContext(null);apply(s,initial);}setLoadedPath(client.viewPath);setReady(true);setSigned(true);
       if(Array.isArray(s.restaurants))setShops(s.restaurants as Shop[]);
       if(typeof s.restaurantId==='number')setActive(s.restaurantId);
       if(initial)setEpoch(v=>v+1);
-    },()=>{reset();setReady(false);setShops([]);setActive(undefined);setStatus('');},feedback,()=>{setSigned(client.signedIn);setReady(false);});
+    },()=>{reset();setStaffContext(null);setReady(false);setShops([]);setActive(undefined);setStatus('');},feedback,()=>{setSigned(client.signedIn);setReady(false);});
     let disposed=false,dirty=true,running=false,last=0;
     let lastErrorAt=0;
     let debounce:number|undefined;
@@ -101,7 +103,7 @@ function ActiveGate({client,apply,reset,children}:Props){
         {register&&client.role==='partner'&&<label className="lab">Restaurant name<input value={form.restaurant_name} onChange={e=>setForm({...form,restaurant_name:e.target.value})} required/></label>}
         <label className="lab">Email address<input type="email" autoComplete="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} required/></label>
         <label className="lab">Password<input type="password" autoComplete={register?'new-password':'current-password'} minLength={8} maxLength={128} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} required/></label>
-        {client.role==='admin'&&!register&&<label className="lab">Authenticator code (if enrolled)<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.totp_code} onChange={e=>setForm({...form,totp_code:e.target.value.replace(/\D/g,'')})}/></label>}
+        {(client.role==='admin'||client.role==='partner')&&!register&&<label className="lab">Authenticator code (if enrolled)<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.totp_code} onChange={e=>setForm({...form,totp_code:e.target.value.replace(/\D/g,'')})}/></label>}
         <button className="btn lg" disabled={busy} type="submit">{busy?'Connecting…':register?'Register':'Sign in'}</button>
         {client.role!=='admin'&&<button className="btn alt" type="button" onClick={()=>{setRegister(!register);setStatus('');setError(false);setForm(v=>({...v,password:'',totp_code:''}));}} disabled={busy}>{register?'Already registered? Sign in':'Create an account'}</button>}
         {client.role==='admin'&&<p className="m">Admin accounts are created by the backend administrator.</p>}
@@ -115,6 +117,7 @@ function ActiveGate({client,apply,reset,children}:Props){
       {status&&<p role={error?'alert':'status'} style={{overflowWrap:'anywhere',color:error?'var(--bad)':'var(--mute)'}}>{status}</p>}
     </section>
   </main>;
+  if(staffContext)return <StaffWorkspace key={staffContext.userId+":"+staffContext.version} client={client} context={staffContext} offline={offline} onDone={message=>feedback(message,false)}/>;
   if(loadedPath!==pathname)return <main className="card" style={{margin:'1rem',padding:'1rem'}}>{client.role==='rider'&&<BackgroundTrackingIndicator/>}<p role="status">{offline?'Offline — reconnect to load this screen.':'Loading this screen…'}</p>{error&&<p role="alert">{status}</p>}<button className="btn alt" onClick={()=>void client.refresh(true).catch(e=>feedback(String(e),true))}>Retry</button> <button className="btn alt" onClick={()=>void client.signOut()}>Sign out</button></main>;
   return <>
     {offline||reconnecting?<div role="status" style={{padding:'.6rem .85rem',background:'var(--panel2)',borderBottom:'1px solid var(--line)',overflowWrap:'anywhere'}}>{offline?'Offline · displayed information may be out of date. Changes cannot be submitted while offline.':'Reconnecting · refreshing your account…'}</div>:null}

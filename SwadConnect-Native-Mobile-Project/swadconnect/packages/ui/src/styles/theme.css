@@ -266,3 +266,12 @@ input, textarea, select { scroll-margin-block: 1rem; }
 .sc-auth-code{font-variant-numeric:tabular-nums;letter-spacing:.1em}
 .sc-auth-message{padding:.65rem .8rem;background:var(--panel2);border:1px solid var(--line);border-radius:var(--control-radius);color:inherit}
 .sc-auth-panel :focus-visible,.sc-auth-links :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+/* Enterprise staff workspaces use the same tokens and touch targets as all apps. */
+.sc-staff-shell{display:grid;align-content:start;gap:1rem;width:min(100%,76rem);margin-inline:auto;min-height:100dvh;min-width:0;padding:max(1rem,env(safe-area-inset-top)) max(.75rem,env(safe-area-inset-right)) max(1rem,env(safe-area-inset-bottom)) max(.75rem,env(safe-area-inset-left));}
+.sc-staff-shell>*{min-width:0}
+.sc-staff-shell h1,.sc-staff-manager h1{font-size:clamp(1.25rem,2.7vw,1.8rem);line-height:1.2;margin:.25rem 0}
+.sc-staff-manager{display:grid;gap:.85rem;min-width:0}
+.sc-staff-manager .sc-feature-panel,.sc-staff-shell .sc-feature-panel{min-width:0;max-width:100%}
+.sc-staff-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.5rem}
+.sc-staff-manager input,.sc-staff-manager select,.sc-staff-shell input,.sc-staff-shell select{min-width:0}

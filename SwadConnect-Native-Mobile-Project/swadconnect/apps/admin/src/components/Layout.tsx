@@ -57,6 +57,7 @@ function AdminShell(){
       {to:'/support',label:'Support',icon:'support',count:p.tickets},
       {to:'/support-center',label:'Support operations',icon:'support'},
       {to:'/fraud',label:'Fraud detection',icon:'activity'},
+      {to:'/staff-access',label:'Staff access',icon:'settings'},
       {to:'/settings',label:'Settings',icon:'settings'},
       {to:'/tools',label:'Platform tools',icon:'activity'},
     ]},

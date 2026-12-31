@@ -269,3 +269,18 @@ Admin → Fraud detection provides an investigation queue, risk signals, safety 
 ### Advanced support, disputes and trust & safety (migration 024)
 
 Admin → Support operations and Customer/Partner/Rider → Support centre introduce structured tickets, queue assignment, owner conversations, SLA tracking/escalations, encrypted image evidence, requester satisfaction and independent safety appeal review. Existing financial/order/refund workflows retain their own authority. See [Advanced support operations](docs/advanced-support.md) for setup, API inventory, workflow and limits.
+
+### Enterprise access control, staff management and operational security (migration 025)
+
+Admin → **Staff access** and Restaurant Partner → **Team access** provide named
+staff accounts, immutable permission roles, restaurant/city/zone scopes,
+independent approval of access changes, mandatory staff password change and
+authenticator MFA, time-limited emergency permission grants, device session
+revocation, and access audit logs. Managed staff receive a restricted workspace
+and cannot enter the legacy unrestricted owner or admin screens. Existing owners,
+customers and riders retain their existing account and business workflows.
+
+See [Enterprise access rollout guide](docs/enterprise-access.md) before upgrading.
+Two independently authenticated root administrators are needed for approvals of
+root-created staff accounts. Enroll the administrators in MFA before staging or
+production. No production deployment or external security certification is implied.

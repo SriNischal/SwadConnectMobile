@@ -167,7 +167,7 @@ def assignable(db,queue,candidate=None,exclude_ticket=0,lock=False):
     sql="""SELECT a.*,u.name,(SELECT count(*) FROM support_work x JOIN tickets t ON t.id=x.ticket_id
          WHERE x.assignee_id=a.user_id AND t.status='open' AND t.id<>?) workload
          FROM support_agents a JOIN users u ON u.id=a.user_id WHERE a.available AND u.role='admin' AND u.blocked=0
-         AND (a.queue='all' OR a.queue=?)"""
+         AND NOT EXISTS(SELECT 1 FROM staff_accounts sf WHERE sf.user_id=u.id) AND (a.queue='all' OR a.queue=?)"""
     args=[exclude_ticket,queue]
     if candidate is not None:sql+=" AND a.user_id=?";args.append(candidate)
     sql+=" AND (SELECT count(*) FROM support_work x JOIN tickets t ON t.id=x.ticket_id WHERE x.assignee_id=a.user_id AND t.status='open' AND t.id<>?)<a.capacity"
@@ -377,7 +377,7 @@ def agents(request:Request,cursor:Cursor=None,limit:Limit=30):
         actor(db,request,"admin")
         rs=rows(db,"""SELECT u.id,u.name,u.blocked,a.queue,a.available,a.capacity,
         (SELECT count(*) FROM support_work w JOIN tickets t ON t.id=w.ticket_id WHERE w.assignee_id=u.id AND t.status='open') workload
-        FROM users u LEFT JOIN support_agents a ON a.user_id=u.id WHERE u.role='admin' AND u.id<? ORDER BY u.id DESC LIMIT ?""",(decode(cursor) or MAX_BIGINT,limit+1))
+        FROM users u LEFT JOIN support_agents a ON a.user_id=u.id WHERE u.role='admin' AND NOT EXISTS(SELECT 1 FROM staff_accounts sf WHERE sf.user_id=u.id) AND u.id<? ORDER BY u.id DESC LIMIT ?""",(decode(cursor) or MAX_BIGINT,limit+1))
         return page_result(rs,limit,lambda data:[dict(id=x["id"],name=x["name"],blocked=bool(x["blocked"]),queue=x["queue"],available=bool(x["available"]),capacity=x["capacity"],workload=x["workload"]) for x in data],lambda x:str(x["id"]))
 
 @router.post(ADMIN+"/agents")
@@ -385,7 +385,7 @@ def configure_agent(body:Agent,request:Request):
     throttle(request,"support-agent-config",15)
     with transaction(True) as db:
         u=actor(db,request,"admin")
-        if not one(db,"SELECT 1 FROM users WHERE id=? AND role='admin' AND blocked=0",(body.user_id,)):fail("Choose an active administrator",404)
+        if not one(db,"SELECT 1 FROM users WHERE id=? AND role='admin' AND blocked=0 AND NOT EXISTS(SELECT 1 FROM staff_accounts sf WHERE sf.user_id=users.id)",(body.user_id,)):fail("Choose an active administrator",404)
         db.execute("""INSERT INTO support_agents(user_id,queue,capacity,available,updated_at,updated_by) VALUES(?,?,?,?,?,?)
          ON CONFLICT(user_id) DO UPDATE SET queue=excluded.queue,capacity=excluded.capacity,available=excluded.available,updated_at=excluded.updated_at,updated_by=excluded.updated_by""",
           (body.user_id,body.queue,body.capacity,body.available,now(),u["id"]))
@@ -474,7 +474,7 @@ def maintenance(t=None):
     with transaction(True) as db:
         # Deactivated agent assignments go back into the queue (never auto-resolve).
         stale=rows(db,SELECT+""" WHERE t.status='open' AND w.assignee_id IS NOT NULL AND NOT EXISTS
-          (SELECT 1 FROM support_agents sa JOIN users au ON au.id=sa.user_id WHERE sa.user_id=w.assignee_id AND sa.available AND au.role='admin' AND au.blocked=0 AND (sa.queue='all' OR sa.queue="""+QUEUE_SQL+"""))
+          (SELECT 1 FROM support_agents sa JOIN users au ON au.id=sa.user_id WHERE sa.user_id=w.assignee_id AND sa.available AND au.role='admin' AND au.blocked=0 AND NOT EXISTS(SELECT 1 FROM staff_accounts sf WHERE sf.user_id=au.id) AND (sa.queue='all' OR sa.queue="""+QUEUE_SQL+"""))
           ORDER BY t.id LIMIT 50 FOR UPDATE OF t,w SKIP LOCKED""")
         for c in stale:set_assignee(db,c,None,note="Agent no longer available for queue")
         pending=rows(db,SELECT+" WHERE t.status='open' AND w.assignee_id IS NULL AND w.last_assignment_attempt<=? ORDER BY w.last_assignment_attempt,CASE w.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,t.id LIMIT 50 FOR UPDATE OF t,w SKIP LOCKED",(t-60000,))

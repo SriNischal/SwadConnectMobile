@@ -108,6 +108,10 @@ def otp_start(body:Start,request:Request):
         else:
             # Unknown recipients are not sent SMS. A matching generic response avoids account enumeration.
             u=one(db,"SELECT u.* FROM verified_phones p JOIN users u ON u.id=p.user_id WHERE p.phone=? AND u.role=? AND u.blocked=0",(phone,body.role))
+        from .staff_policy import managed
+        if u and managed(db,u["id"]):
+            if body.purpose=="enroll":raise HTTPException(403,"Managed staff use reviewed credential recovery")
+            u=None
         if u and body.purpose=="login" and mfa.protected(db,u):u=None
         uid=u["id"] if u else None
         db.execute("UPDATE otp_challenges SET used=1 WHERE phone_digest=? AND used=0",(digest,))
@@ -137,6 +141,8 @@ def otp_verify(body:Verify,request:Request):
         if not db.execute("UPDATE otp_challenges SET used=1 WHERE id=? AND used=0 AND expires>?",(c["id"],now())).rowcount:raise HTTPException(409,"Verification already used or expired")
         u=one(db,"SELECT * FROM users WHERE id=? AND role=? AND blocked=0",(c["user_id"],c["role"]))
         if not u or c["auth_binding"]!=auth_binding(u):raise HTTPException(400,"Account changed; request a new verification code")
+        from .staff_policy import managed
+        if managed(db,u["id"]):raise HTTPException(403,"Managed staff use reviewed credential recovery")
         if c["purpose"]=="enroll":
             current=actor(db,request,c["role"])
             if current["id"]!=u["id"]:raise HTTPException(403,"Account changed")

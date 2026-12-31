@@ -35,6 +35,7 @@ export class ConnectedClient {
   private socket:WebSocket|undefined;
   private realtimeRunning=false;
   private live=false;
+  private staffMode=false;
   private reconnectTimer:number|undefined;
   private reconnectDelay=1000;
   private listeners=new Set<(event:string)=>void>();
@@ -58,7 +59,7 @@ export class ConnectedClient {
     const ws=this.socket;this.socket=undefined;if(ws)ws.close();
   }
   private openSocket(){
-    if(navigator.onLine===false||!this.realtimeRunning||!this.signedIn||this.socket||this.reconnectTimer!==undefined)return;
+    if(this.staffMode||navigator.onLine===false||!this.realtimeRunning||!this.signedIn||this.socket||this.reconnectTimer!==undefined)return;
     if(typeof WebSocket==='undefined')return;
     const token=sessionStorage.getItem(this.tokenKey);
     let url:URL;
@@ -160,6 +161,7 @@ export class ConnectedClient {
     return data as T;
   }
   private apply(s:ServerState){
+    this.staffMode=s.managedStaff===true;if(this.staffMode)this.closeSocket();
     if(typeof s.restaurantId==='number')this.selection=s.restaurantId;
     this.applying(s,this.initial);
     this.initial=false;
@@ -178,7 +180,7 @@ export class ConnectedClient {
   }
   clear(notify=true){
     if(this.role==='rider')void stopBackgroundTracking().catch(()=>{});
-    this.closeSocket();this.reconnectDelay=1000;this.refreshToken=undefined;this.accessExpires=0;this.refreshingToken=undefined;
+    this.closeSocket();this.staffMode=false;this.reconnectDelay=1000;this.refreshToken=undefined;this.accessExpires=0;this.refreshingToken=undefined;
     this.generation++;this.refreshTicket++;this.refreshing=false;this.initial=true;this.selection=undefined;sessionStorage.removeItem(this.tokenKey);sessionStorage.removeItem("swad_push_"+this.role);if(this.role==="customer")sessionStorage.removeItem("swad_checkout_retry");
     this.logoutLocal();if(notify)this.authChanged();
   }

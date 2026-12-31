@@ -4,7 +4,7 @@ import {PhoneVerification} from './PhoneVerification';
 
 type Device={id:string;createdAt:number;expiresAt:number;renewableUntil?:number|null;device:string;method:string;current:boolean};
 type Event={id:number;event:string;at:number;user_id?:number};
-type Status={sessions:Device[];activeCount:number;events:Event[];mfaEnabled:boolean;mfaRequired:boolean;encryptionConfigured:boolean};
+type Status={sessions:Device[];activeCount:number;events:Event[];mfaEnabled:boolean;mfaRequired:boolean;encryptionConfigured:boolean;managedStaff?:boolean};
 const format=(n:number)=>n?new Date(n).toLocaleString():'Previous session';
 const label=(s:string)=>s.replaceAll('_',' ');
 
@@ -55,8 +55,8 @@ export function AccountSecurity({client,onDone}:{client:ConnectedClient;onDone:(
   {message&&<p role="status" className="sc-auth-message">{message}</p>}
   {error&&<p role="alert" className="sc-feature-error">{error}</p>}
   {!state?<button className="btn alt" onClick={()=>void reload()}>Refresh security</button>:<>
-  <button className="btn alt" disabled={busy} onClick={()=>change('phone')}>Verify or change mobile</button>
-  {client.role==='admin'&&<section className="sc-feature-panel"><h3>Authenticator MFA</h3><p className="m">{state.mfaEnabled?'Enabled. Sign-in requires password plus authenticator.':'Not enrolled. Set up an authenticator before public deployment.'}</p>
+  {!state.managedStaff&&<button className="btn alt" disabled={busy} onClick={()=>change('phone')}>Verify or change mobile</button>}
+  {(client.role==='admin'||state.managedStaff)&&<section className="sc-feature-panel"><h3>Authenticator MFA</h3><p className="m">{state.mfaEnabled?'Enabled. Sign-in requires password plus authenticator.':'Not enrolled. Set up an authenticator before public deployment.'}</p>
     {!state.mfaEnabled&&<button className="btn" disabled={busy||!state.encryptionConfigured} onClick={()=>change('mfa')}>Set up authenticator</button>}
     {!state.encryptionConfigured&&!state.mfaEnabled&&<p className="m">Configure the server field encryption key before enrollment.</p>}
   </section>}
@@ -74,7 +74,7 @@ export function AccountSecurity({client,onDone}:{client:ConnectedClient;onDone:(
   </form>}
   <section className="sc-feature-panel"><h3>Recent security activity</h3>{state.events.length?state.events.map(e=><p key={e.id}>{label(e.event)} · {format(e.at)}</p>):<p className="m">No recent events.</p>}</section>
   {client.role==='customer'&&<button className="btn alt" disabled={busy} onClick={()=>void download()}>Download account profile</button>}
-  {client.role==='admin'&&<section className="sc-feature-panel"><h3>Security event review</h3><button className="btn alt" disabled={busy} onClick={()=>void auditPage()}>Load platform security events</button>{adminEvents?.map(e=><p key={e.id}>Account #{e.user_id??'—'} · {label(e.event)} · {format(e.at)}</p>)}{cursor&&<button className="btn alt" onClick={()=>void auditPage(cursor)} disabled={busy}>Older events</button>}</section>}
+  {client.role==='admin'&&!state.managedStaff&&<section className="sc-feature-panel"><h3>Security event review</h3><button className="btn alt" disabled={busy} onClick={()=>void auditPage()}>Load platform security events</button>{adminEvents?.map(e=><p key={e.id}>Account #{e.user_id??'—'} · {label(e.event)} · {format(e.at)}</p>)}{cursor&&<button className="btn alt" onClick={()=>void auditPage(cursor)} disabled={busy}>Older events</button>}</section>}
   </>}
  </div>;
 }
