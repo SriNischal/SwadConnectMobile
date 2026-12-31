@@ -8,6 +8,7 @@ const Restaurants = lazy(() => import('./pages/Restaurants'));
 const Riders = lazy(() => import('./pages/Riders'));
 const Customers = lazy(() => import('./pages/Customers'));
 const Payouts = lazy(() => import('./pages/Payouts'));
+const Fraud = lazy(() => import('./pages/Fraud'));
 const Support = lazy(() => import('./pages/Support'));
 const Settings = lazy(() => import('./pages/Settings'));
 
@@ -23,6 +24,7 @@ export default function App() {
         <Route path="customers" element={<Customers />} />
         <Route path="payouts" element={<Payouts />} />
         <Route path="support" element={<Support />} />
+        <Route path="fraud" element={<Fraud />} />
         <Route path="settings" element={<Settings />} />
         <Route path="tools" element={<PlatformTools />} />
         <Route path="tools/:module" element={<PlatformTools />} />

@@ -56,6 +56,8 @@ def create_schedule(body:ScheduleInput,request:Request):
             return schedule_record(previous)
         if one(db,"SELECT count(*) n FROM scheduled_orders WHERE customer_id=? AND status='pending'",(u["id"],))["n"]>=10:fail("You have ten pending bookings",409)
         r,addr,lines,bill,_=price_quote(db,u,data)
+        from .fraud_rules import checkout_guard
+        checkout_guard(db,u["id"],r["id"],data)
         if money(body.expected_total)!=money(bill["total"]):fail("Price changed. Refresh your cart quote",409)
         lead=max(30,int(load(r["profile"])["eta"])+15)*MINUTE
         t=now();release=body.requested_at-lead
@@ -293,7 +295,11 @@ def apply_referral(body:ReferralInput,request:Request):
         if one(db,"SELECT 1 FROM reward_referrals WHERE invitee_id=?",(uid,)):fail("A referral is already linked",409)
         from .growth import check_referral
         check_referral(db,uid,inviter["user_id"])
+        from .fraud_rules import guard,referral_created
+        guard(db,"user",uid,"promotion")
+        guard(db,"user",inviter["user_id"],"promotion")
         db.execute("INSERT INTO reward_referrals(invitee_id,inviter_id,created_at) VALUES(?,?,?)",(uid,inviter["user_id"],now()))
+        referral_created(db,inviter["user_id"],uid)
         return dict(ok=True)
 
 class ZoneInput(BaseModel):
@@ -361,6 +367,8 @@ def cash_submit(body:CashInput,request:Request):
         if not amount or amount>r["cash"]:fail("Amount exceeds recorded COD balance",409)
         if one(db,"SELECT 1 FROM cash_deposits WHERE rider_id=? AND status='pending'",(uid,)):fail("You already have a pending cash receipt",409)
         did=insert(db,"INSERT INTO cash_deposits(rider_id,amount_paise,reference,request_key,created_at) VALUES(?,?,?,?,?)",(uid,amount,reference,body.request_key,now()))
+        from .fraud_rules import cash_receipt
+        cash_receipt(db,uid,did,reference)
         audit(db,uid,f"COD receipt #{did} submitted")
         return cash_record(one(db,"SELECT * FROM cash_deposits WHERE id=?",(did,)))
 

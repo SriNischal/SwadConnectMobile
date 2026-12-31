@@ -33,6 +33,7 @@ from app.connected.customer_ops import router as customer_ops
 from app.connected.advanced_accounts import router as advanced_accounts
 from app.connected.order_resolution import router as order_resolution
 from app.connected.finance import router as finance
+from app.connected.fraud import router as fraud
 from app.connected.payouts import router as payouts
 from app.connected.growth import router as growth
 from app.connected.partner_ops import router as partner_ops
@@ -174,6 +175,7 @@ def create_app():
     app.include_router(advanced_accounts,prefix="/api/v1")
     app.include_router(order_resolution,prefix="/api/v1")
     app.include_router(finance,prefix="/api/v1")
+    app.include_router(fraud,prefix="/api/v1")
     app.include_router(payouts,prefix="/api/v1")
     app.include_router(growth,prefix="/api/v1")
     app.include_router(partner_ops,prefix="/api/v1")

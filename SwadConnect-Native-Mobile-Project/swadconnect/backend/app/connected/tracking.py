@@ -63,8 +63,11 @@ def write_location(db,body,o,rider_id,sharing,t):
     elif body.share_id or enabled("SWAD_TRACKING_REQUIRE_SESSION") or providers.env("SWAD_ENVIRONMENT")=="production":
         fail("Start a location sharing session first",409)
     observed=body.observed_at or t
-    last=one(db,"SELECT recorded_at,observed_at FROM rider_locations WHERE order_id=?",(o["id"],))
+    last=one(db,"SELECT rider_id,lat,lng,accuracy,recorded_at,observed_at FROM rider_locations WHERE order_id=?",(o["id"],))
     if last and (t-last["recorded_at"]<2000 or observed<=last["observed_at"]):return {"accepted":False,"message":"Location update throttled or out of order"}
+    if sharing:
+        from .fraud_rules import location_sample
+        location_sample(db,body,o,last,t,observed)
     db.execute("""INSERT INTO rider_locations(order_id,rider_id,lat,lng,accuracy,recorded_at,observed_at) VALUES(?,?,?,?,?,?,?)
         ON CONFLICT(order_id) DO UPDATE SET rider_id=excluded.rider_id,lat=excluded.lat,lng=excluded.lng,
         accuracy=excluded.accuracy,recorded_at=excluded.recorded_at,observed_at=excluded.observed_at""",

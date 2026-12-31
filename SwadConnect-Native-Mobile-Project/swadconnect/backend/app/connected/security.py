@@ -33,7 +33,9 @@ def token_hash(token):
 
 def event(db,uid,kind):
     # Fixed event names, no credential/token/IP/OTP or arbitrary provider text.
-    db.execute("INSERT INTO security_events(user_id,event,at) VALUES(?,?,?)",(uid,kind,now()))
+    sid=insert(db,"INSERT INTO security_events(user_id,event,at) VALUES(?,?,?)",(uid,kind,now()))
+    from .fraud_rules import auth_event
+    auth_event(db,uid,kind,sid)
 
 def device_label(request):
     ua=(request.headers.get("User-Agent","")[:512].lower() if request else "")

@@ -1,1 +1,8 @@
-SwadConnect Android sandbox QA APKs. All apps use local HTTP API. Backend and worker must run, configure a disposable QA database and SWAD_PAYOUT_MODE=simulator. Android emulator uses http://10.0.2.2:8000/api/v1. Add http://localhost to SWAD_CORS_ORIGINS. Debug signed using same prior QA certificate. No live payments or native installation verified. Not store-release APKs.
+SwadConnect Advanced Fraud — Android debug QA builds (emulator).
+Four apps: customer, partner, rider, admin.
+API base: http://10.0.2.2:8000/api/v1.
+Start updated backend with migration 023. For USB use adb reverse tcp:8000 tcp:8000.
+Keep existing CORS origins and include http://localhost for Capacitor.
+Use adb install -r with the APK filename. Signer matches previous Automated Payouts debug builds; if installed app differs, Android may reject update. Back up app data before any uninstall.
+Latest web assets compiled from the source release; unchanged native shell, verified debug signature, no Firebase credentials.
+No physical device/emulator runtime test in this build environment. Not store release builds.

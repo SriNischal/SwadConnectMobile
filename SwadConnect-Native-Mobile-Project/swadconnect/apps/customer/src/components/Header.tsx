@@ -76,6 +76,7 @@ export function Header() {
           <button className="panel-item" onClick={s.toggleTheme}><Icon name={s.theme === 'dark' ? 'sun' : 'moon'}/>{s.theme === 'dark' ? 'Light theme' : 'Dark theme'}</button>
           <button className="panel-item" onClick={() => setPanel('language')}><Icon name="globe"/>Language</button>
           <button className="panel-item" onClick={() => setPanel('display')}><span aria-hidden="true" className="display-icon">Aa</span>Display size</button>
+          <Link className="panel-item" to="/safety" onClick={close}><Icon name="help"/>Safety centre<Icon name="chevronR"/></Link>
           <Link className="panel-item" to="/help" onClick={close}><Icon name="help"/>Help &amp; support<Icon name="chevronR"/></Link>
           <button className="panel-item" style={{color:'var(--bad)'}} onClick={() => {close(); s.signOut(); nav('/');}}><Icon name="logout"/>Sign out</button>
         </div>

@@ -88,6 +88,8 @@ def run_once():
         maintenance()
         from .reconciliation import collect_batch
         collect_batch()
+        from .fraud_rules import expire
+        expire()
     except Exception as exc:
         # Do not persist provider responses, credentials, SQL, or user data in errors.
         log.warning("Job %s failed (%s)",job["id"],type(exc).__name__)

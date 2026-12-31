@@ -178,6 +178,8 @@ def enqueue(db,b,beneficiary,uid,previous=0):
         if previous and (pre:=one(db,"SELECT * FROM payout_attempts WHERE id=? AND batch_id=?",(previous,b["id"]))) and prior["attempt_no"]==pre["attempt_no"]+1:return prior
         if previous!=prior["id"] or prior["lease_until"]>now() or prior["state"] not in FINAL_FAILURE or prior["attempt_no"]>=5 or prior["mode"]!=mode:fail("Only a definitive failed attempt can be retried; use its exact ID",409)
     elif previous:fail("Previous attempt not found",409)
+    from .fraud_rules import payout_guard
+    payout_guard(db,b["payee_type"],b["payee_id"])
     n=prior["attempt_no"]+1 if prior else 1
     key=str(uuid.uuid4());ref="swad"+key.replace("-","")
     t=now()
@@ -215,9 +217,11 @@ def schedule_due(t=None,limit=5):
             s=one(db,"SELECT * FROM payout_schedules WHERE id=? FOR UPDATE",(row["id"],))
             if not s["enabled"] or s["next_at"]>t:continue
             p=one(db,"SELECT * FROM payout_beneficiaries WHERE id=? FOR UPDATE",(s["beneficiary_id"],))
+            from .fraud_rules import payout_held
             outcome="no_eligible_amount"
             operator=one(db,"SELECT role,blocked FROM users WHERE id=?",(s["configured_by"],))
             if not operator or operator["role"]!="admin" or operator["blocked"]:outcome="schedule_owner_review"
+            elif payout_held(db,p["payee_type"],p["payee_id"]):outcome="safety_review"
             elif not p["active"] or p["mode"]!=mode or now()-p["verified_at"]>30*DAY:outcome="beneficiary_review"
             elif one(db,"SELECT 1 FROM finance_batches WHERE payee_type=? AND payee_id=? AND status IN ('draft','approved')",(p["payee_type"],p["payee_id"])):outcome="open_batch"
             elif one(db,"""SELECT 1 FROM payout_attempts a JOIN finance_batches b ON b.id=a.batch_id
@@ -277,6 +281,13 @@ def claim(t=None):
             p=one(db,"SELECT * FROM payout_beneficiaries WHERE id=? FOR UPDATE",(a["beneficiary_id"],))
             operator=one(db,"SELECT role,blocked FROM users WHERE id=?",(a["created_by"],))
             eligible=(operator and operator["role"]=="admin" and not operator["blocked"] and b["status"]=="approved" and fresh(db,b) and p["active"] and p["fund_account_id"]==a["fund_account_id"] and now()-p["verified_at"]<=30*DAY)
+            from .fraud_rules import payout_held
+            if payout_held(db,b["payee_type"],b["payee_id"]):
+                if a["send_count"]==0:
+                    db.execute("UPDATE payout_attempts SET state='blocked',issue='safety_review',updated_at=? WHERE id=?",(t,a["id"]))
+                    event(db,a["id"],"blocked","safety_review")
+                else:set_review(db,a,"safety_review_after_uncertain_send")
+                return None
             if not eligible:
                 if a["send_count"]==0:
                     db.execute("UPDATE payout_attempts SET state='blocked',issue='eligibility_changed',updated_at=? WHERE id=?",(t,a["id"]))
@@ -295,6 +306,8 @@ def claim(t=None):
 def set_review(db,a,reason):
     db.execute("UPDATE payout_attempts SET state='review',issue=?,lease_token=NULL,lease_until=0,updated_at=? WHERE id=?",(reason,now(),a["id"]))
     event(db,a["id"],"review",reason)
+    from .fraud_rules import payout_issue
+    payout_issue(db,a,reason)
     audit(db,a["created_by"],f"Test payout attempt #{a['id']} requires review: {reason}")
     notify(db,a["created_by"],"Test payout requires review",f"Attempt #{a['id']}: {reason}. No new payout should be created until resolved.",push=False)
 
@@ -356,6 +369,8 @@ def observe(a,x=None,error=False):
         if current["state"]!=state or current["provider_status"]!=status:
             event(db,a["id"],state,"provider_observed_"+status)
             if issue:
+                from .fraud_rules import payout_issue
+                payout_issue(db,current,issue)
                 p=f.recipient(db,b["payee_type"],b["payee_id"])
                 notify(db,p["userId"],"Test payout needs review",f"Batch #{b['id']} status: {state}. Review your payout statement.",push=False)
                 audit(db,a["created_by"],f"Test payout attempt #{a['id']} {issue}")

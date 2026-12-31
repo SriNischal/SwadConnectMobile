@@ -390,6 +390,8 @@ def code_for(nonce):
 def event(db,o,status,user,extra=""):
     db.execute("UPDATE orders SET status=? WHERE id=?",(status,o["id"]))
     db.execute("INSERT INTO order_events(order_id,status,at,actor_id) VALUES(?,?,?,?)",(o["id"],status,now(),user["id"]))
+    from .fraud_rules import transition
+    transition(db,o,status,user.get("role"))
     notify(db,o["customer_id"],f"Order #{o['id']}",f"Status: {status}. {extra}".strip(),preference=("notifications","orders"))
     if status=="delivered" and o["status"]!="delivered":
         from .phase3 import record_delivery_rewards
@@ -424,6 +426,9 @@ def place(db,user,data,captured_intent=None):
         if one(db,"SELECT 1 FROM payment_intents WHERE customer_id=? AND idempotency=? UNION ALL SELECT 1 FROM payment_checkout_aliases WHERE customer_id=? AND idempotency=?",(user["id"],idem,user["id"],idem)):fail("This checkout has an online payment attempt",409)
     if data.get("scheduledFor"): fail("Scheduled delivery is not enabled in connected mode",409)
     r,addr,lines,bill,km=price_quote(db,user,data)
+    if not captured_intent:
+        from .fraud_rules import checkout_guard
+        checkout_guard(db,user["id"],r["id"],data)
     # A stale quote cannot silently charge a changed price.
     if data.get("expected_total") is None or money(data["expected_total"])!=money(bill["total"]): fail("The price changed. Refresh the quote before ordering.",409)
     if captured_intent and payment["amount"]!=money(bill["total"]):fail("Payment amount changed",409)
@@ -461,6 +466,8 @@ def place(db,user,data,captured_intent=None):
         from .growth import spend_points
         spend_points(db,user["id"],oid,bill["rewardPoints"],money(bill["rewardDiscount"]))
     o=one(db,"SELECT * FROM orders WHERE id=?",(oid,));event(db,o,st,user)
+    from .fraud_rules import new_order
+    new_order(db,{**o,"payment":payload["payment"]},bill,bool(coupon or bill.get("rewardPoints")))
     notify(db,r["owner_id"],"New order",f"Order #{oid} received",preference=("alerts","orders"),scope=r["id"])
     return oid
 

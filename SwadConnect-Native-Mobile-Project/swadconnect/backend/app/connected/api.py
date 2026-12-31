@@ -68,6 +68,8 @@ def register(body:Register,request:Request):
     with transaction(True) as db:
         u=create_user(db,body.email,body.name,body.password,body.role)
         provision(db,u,body.restaurant_name)
+        from .fraud_rules import signup
+        signup(db,u,request)
         return session(db,u,request,"password")
 
 

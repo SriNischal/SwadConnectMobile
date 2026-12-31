@@ -97,16 +97,22 @@ def create_intent(body:dict,request:Request):
                 db.execute("INSERT INTO payment_checkout_aliases(customer_id,idempotency,payment_id) VALUES(?,?,?)",(u["id"],idem,active["id"]))
                 return checkout_response(active)
             fail("An identical payment needs review. Check online payment history.",409)
+        from .fraud_rules import checkout_guard,payment_created
+        checkout_guard(db,u["id"],r["id"],body)
         pid=uuid.uuid4().hex
         db.execute("INSERT INTO payment_intents(id,customer_id,idempotency,amount,checkout_data,status,created_at,updated_at,provider_mode,fingerprint) VALUES(?,?,?,?,?,'creating',?,?,?,?)",
                    (pid,u["id"],idem,money(bill["total"]),dump(data),now(),now(),mode,fingerprint))
+        payment_created(db,u["id"],pid)
     # Do not hold a database transaction during external calls. A network timeout leaves a reviewable creation record.
     try:
         gateway=providers.razorpay("/orders",{"amount":money(bill["total"]),"currency":"INR","receipt":pid,"partial_payment":False,"notes":{"swad_intent":pid}})
         gid=provider_id(gateway.get("id"),"order")
         if not provider_amount(gateway,money(bill["total"])) or gateway.get("receipt",None if mode=="live" else pid)!=pid:fail("Provider order mismatch",502)
     except HTTPException:
-        with transaction(True) as db:db.execute("UPDATE payment_intents SET status='creation_review',detail='Provider order creation uncertain; reconcile dashboard before retry.',updated_at=? WHERE id=? AND status='creating'",(now(),pid))
+        with transaction(True) as db:
+            if db.execute("UPDATE payment_intents SET status='creation_review',detail='Provider order creation uncertain; reconcile dashboard before retry.',updated_at=? WHERE id=? AND status='creating'",(now(),pid)).rowcount:
+                from .fraud_rules import payment_issue
+                payment_issue(db,u["id"],pid,"creation_review")
         raise
     with transaction(True) as db:
         p=intent(db,pid,lock=True)
@@ -145,6 +151,8 @@ def finalize_capture(pid, payment):
         except HTTPException:
             db.execute("ROLLBACK TO paid_order");db.execute("RELEASE paid_order")
             db.execute("UPDATE payment_intents SET detail='Payment captured but checkout is no longer valid. Admin must review or refund.',updated_at=? WHERE id=?",(now(),pid))
+            from .fraud_rules import payment_issue
+            payment_issue(db,p["customer_id"],pid,"captured_review")
             notify(db,p["customer_id"],"Payment needs review","Your payment was captured but an order could not be created. Contact support; do not pay again.")
         else:
             db.execute("RELEASE paid_order")

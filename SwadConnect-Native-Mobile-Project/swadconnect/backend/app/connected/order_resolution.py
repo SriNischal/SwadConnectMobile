@@ -99,6 +99,8 @@ def open_case(order_id:int,body:Claim,request:Request):
             (u["id"],order_id,"Order cancellation review" if body.kind=="cancellation" else "Order item claim",reason,now()))
         cid=insert(db,"""INSERT INTO customer_order_cases(order_id,customer_id,ticket_id,kind,request_key,line_index,quantity,maximum_paise,reason,created_at)
             VALUES(?,?,?,?,?,?,?,?,?,?)""",(order_id,u["id"],tid,body.kind,body.request_key,body.line_index,body.quantity,maximum,reason,now()))
+        from .fraud_rules import claim_created
+        claim_created(db,u["id"],cid)
         case_event(db,cid,"request_received")
         audit(db,u["id"],f"Opened order resolution case #{cid}")
         return public_case(db,case(db,cid))
@@ -223,6 +225,8 @@ def submit_partial(case_id:int,body:SubmitRefund,request:Request):
         if p["provider_mode"]!=r["provider_mode"] or p["status"]!="completed" or p["refund_id"]:fail("Payment no longer eligible",409)
         if one(db,"SELECT 1 FROM customer_partial_refunds WHERE payment_id=? AND status IN ('submitting','pending','review','failed')",(p["id"],)):
             fail("Resolve earlier refund submissions first",409)
+        from .fraud_rules import guard
+        guard(db,"user",c["customer_id"],"discretionary_refund")
         prior=rows(db,"SELECT * FROM customer_partial_refunds WHERE payment_id=? AND status='processed'",(p["id"],))
         db.execute("UPDATE customer_partial_refunds SET status='submitting',updated_at=?,next_check_at=? WHERE id=?",(now(),now()+120000,r["id"]))
         case_event(db,case_id,"refund_submitting")

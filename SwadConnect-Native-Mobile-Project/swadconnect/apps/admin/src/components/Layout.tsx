@@ -55,6 +55,7 @@ function AdminShell(){
     {label:'Management',items:[
       {to:'/payouts',label:'Payouts',icon:'payouts'},
       {to:'/support',label:'Support',icon:'support',count:p.tickets},
+      {to:'/fraud',label:'Fraud detection',icon:'activity'},
       {to:'/settings',label:'Settings',icon:'settings'},
       {to:'/tools',label:'Platform tools',icon:'activity'},
     ]},

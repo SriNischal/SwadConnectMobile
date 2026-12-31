@@ -128,7 +128,10 @@ def customer_action(db,u,action,a):
         o=order_by_id(db,a[0],u,"customer")
         if o["status"]!="delivered":fail("Rate the order after delivery",409)
         if one(db,"SELECT 1 FROM ratings WHERE order_id=?",(o["id"],)):fail("This order is already rated",409)
+        from .fraud_rules import guard,rating_created
+        guard(db,"user",uid,"rating")
         db.execute("INSERT INTO ratings(order_id,food,rider,text) VALUES(?,?,?,?)",(o["id"],integer(a[1],1,5),integer(a[2],1,5),text(a[3],1000)))
+        rating_created(db,o)
     elif action=="markNotificationsRead":db.execute("UPDATE notifications SET read=1 WHERE user_id=?",(uid,))
     elif action=="createTicket":return ticket(db,u,a[1],a[2],a[0])
     else:fail("Unsupported customer action",404)
@@ -171,6 +174,8 @@ def rider_action(db,u,action,a):
             fail("Delivery request is no longer available",409)
         if r["kyc"]!="verified" or not r["online"]:fail("Go online as a verified rider first",409)
         if action=="accept":
+            from .fraud_rules import guard
+            guard(db,"user",uid,"new_delivery")
             from .kyc import require_approved
             require_approved(db,r)
         from .dispatch import resolve_offer
@@ -211,6 +216,8 @@ def rider_action(db,u,action,a):
         if not re.fullmatch(r"\d{4}",code) or not hmac.compare_digest(hashlib.sha256((o["code_secret"]+code).encode()).hexdigest(),o["code_digest"]):
             count=o["code_attempts"]+1
             db.execute("UPDATE orders SET code_attempts=?,code_retry_at=? WHERE id=?",(0 if count>=5 else count,now()+300000 if count>=5 else 0,o["id"]))
+            from .fraud_rules import handover_failed
+            handover_failed(db,o,uid,count)
             # Return sentinel so the transaction commits the failed-attempt count.
             return {"error":"Customer code does not match"}
         event(db,o,"delivered",u)
@@ -286,6 +293,8 @@ def admin_action(db,u,action,a):
         if not r or r["kyc"]!="verified" or not r["online"] or not same(load(r["profile"])["city"],load(o["payload"])["restaurantCity"]):fail("Select an online verified rider in the same city",409)
         from .kyc import require_approved
         require_approved(db,r)
+        from .fraud_rules import guard
+        guard(db,"user",r["user_id"],"new_delivery")
         if one(db,"SELECT id FROM orders WHERE rider_id=? AND id<>? AND status NOT IN ('delivered','rejected','cancelled')",(r["user_id"],o["id"])):fail("Rider already has a delivery",409)
         if one(db,"SELECT 1 FROM rider_release_requests WHERE order_id=? AND rider_id=? AND status='approved'",(o["id"],r["user_id"])):fail("Select a different rider; this rider was released from the order",409)
         from .dispatch import resolve_offer

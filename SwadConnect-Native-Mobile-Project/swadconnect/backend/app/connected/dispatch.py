@@ -144,12 +144,13 @@ def tick(t=None):
                 AND (NOT ? OR EXISTS(SELECT 1 FROM rider_verification_requests v WHERE v.rider_id=r.user_id AND v.review_mode='document' AND v.status='approved'))
                 AND swad_city(r.profile::jsonb->>'city')=? AND l.recorded_at>? AND l.accuracy<=250
                 AND (?=0 OR r.cash+?<=?)
+                AND NOT EXISTS(SELECT 1 FROM fraud_holds h WHERE h.subject_type='user' AND h.subject_id=r.user_id AND h.scope='new_delivery' AND h.released_at IS NULL AND h.expires_at>?)
                 AND NOT EXISTS(SELECT 1 FROM orders a WHERE a.rider_id=r.user_id AND a.status NOT IN ('delivered','cancelled','rejected'))
                 AND NOT EXISTS(SELECT 1 FROM delivery_rejections d WHERE d.order_id=? AND d.rider_id=r.user_id)
                 AND NOT EXISTS(SELECT 1 FROM dispatch_offers d WHERE d.order_id=? AND d.rider_id=r.user_id)
               ORDER BY (sin(radians(?))*sin(radians(l.lat))+cos(radians(?))*cos(radians(l.lat))*cos(radians(l.lng-?))) DESC,
                   r.since,r.user_id LIMIT 1""",
-              (required(),o["city_key"],t-FRESH_MS,cash,cash,o["cash_limit"],o["id"],o["id"],pickup["lat"],pickup["lat"],pickup["lng"]))
+              (required(),o["city_key"],t-FRESH_MS,cash,cash,o["cash_limit"],t,o["id"],o["id"],pickup["lat"],pickup["lat"],pickup["lng"]))
             if not candidates:continue
             r=candidates[0];km=distance(pickup,r)
             if km>o["radius_km"]:continue

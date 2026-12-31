@@ -261,3 +261,7 @@ See [Advanced growth campaign and reward guide](docs/advanced-growth.md) for set
 ### Automated payout and financial reconciliation (migration 022)
 
 New test-only payout beneficiary registration, scheduled restaurant/rider settlement batches, a background worker, provider attempt recovery, and independent statement reconciliation are available under Admin → Finance operations → Automated payouts. Partner Payouts and Rider Earnings show the test transfer state and schedule. See [Automated payouts and reconciliation](docs/automated-payouts.md). The default is disabled; only the simulator or RazorpayX test mode is accepted. Do not enable on a live operational database. No actual transfers have been made.
+
+### Advanced fraud detection and prevention (migration 023)
+
+Admin → Fraud detection provides an investigation queue, risk signals, safety reports, human review, and reversible scope-limited restrictions. Customer, Restaurant Partner and Rider → Safety centre provide owner-scoped reporting and active restriction status. See [Fraud detection and prevention](docs/advanced-fraud.md) for operational guidance, rule coverage and migration instructions. This is explainable rule-based triage, not a claim of fraud detection accuracy or live production certification. Never restrict a person merely because a rule fired.

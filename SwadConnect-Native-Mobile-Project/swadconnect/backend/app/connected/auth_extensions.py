@@ -217,4 +217,6 @@ def customer_registration_verify(body:CustomerRegistrationVerify,request:Request
         db.execute("INSERT INTO verified_phones VALUES(?,?,?)",(u["id"],c["phone"],now()))
         db.execute("UPDATE otp_challenges SET user_id=? WHERE id=?",(u["id"],c["id"]))
         audit(db,u["id"],"Customer registered with verified mobile")
+        from .fraud_rules import signup
+        signup(db,u,request)
         return session(db,u,request,"sms_registration")

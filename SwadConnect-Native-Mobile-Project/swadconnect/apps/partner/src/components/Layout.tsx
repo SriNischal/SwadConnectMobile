@@ -17,6 +17,7 @@ const items: NavItem[] = [
   { to: '/staff', label: 'Staff', icon: 'staff' },
   { to: '/tools', label: 'Business tools', icon: 'insights' },
   { to: '/help', label: 'Help', icon: 'help' },
+  { to: '/safety', label: 'Safety centre', icon: 'help' },
   { to: '/profile', label: 'Restaurant profile', icon: 'store' },
 ];
 function DesktopNavigation({ jobs }: { jobs: number }) {

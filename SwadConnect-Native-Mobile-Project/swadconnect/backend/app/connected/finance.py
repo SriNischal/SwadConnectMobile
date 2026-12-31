@@ -207,6 +207,8 @@ def reserve_batch(db,x,request_key,uid):
     for l in x["lines"]:
         db.execute("INSERT INTO finance_source_reservations(source_key,batch_id) VALUES(?,?)",(l["key"],bid))
         db.execute("INSERT INTO finance_batch_lines VALUES(?,?,?,?,?,?)",(bid,l["key"],l["kind"],l["orderId"],l["amountPaise"],dump(l["detail"])))
+    from .fraud_rules import batch_created
+    batch_created(db,bid,x["payeeType"],x["payeeId"],x["amountPaise"])
     audit(db,uid,f"Finance batch #{bid} created")
     return bid
 
@@ -245,6 +247,8 @@ def review_batch(bid:int,body:Review,request:Request):
             status="cancelled"
         else:
             if b["status"]!="draft":fail("Batch is already approved",409)
+            from .fraud_rules import payout_guard
+            payout_guard(db,b["payee_type"],b["payee_id"])
             if environment()=="production" and b["created_by"]==u["id"]:fail("A different administrator must approve production payouts",409)
             # Re-evaluate all original lines against the original cutoff. New
             # negative adjustments since cutoff must not be silently left behind:
