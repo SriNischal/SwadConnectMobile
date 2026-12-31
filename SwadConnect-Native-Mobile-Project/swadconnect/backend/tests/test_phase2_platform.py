@@ -57,7 +57,11 @@ def test_structured_telemetry_does_not_log_secret_or_query(capsys,monkeypatch):
     output=capsys.readouterr().out
     parsed=json.loads(output)
     assert parsed["Errors5xx"]==1 and parsed["route"]==Route.path
-    assert parsed["LatencyMs"]==3.5 and "secret" not in output and "987" not in output
+    # Check all emitted fields except the independently generated numeric clock timestamp.
+    # A timestamp can contain the sample order ID digits without leaking any request data.
+    assert isinstance(parsed["_aws"].pop("Timestamp"),int)
+    redacted_clock=json.dumps(parsed)
+    assert parsed["LatencyMs"]==3.5 and "secret" not in output and "987" not in redacted_clock
     assert parsed["_aws"]["CloudWatchMetrics"][0]["Dimensions"]==[["Environment","Service"]]
 
 

@@ -11,6 +11,7 @@ const Payouts = lazy(() => import('./pages/Payouts'));
 const Offers = lazy(() => import('./pages/Offers'));
 const Ads = lazy(() => import('./pages/Ads'));
 const Staff = lazy(() => import('./pages/Staff'));
+const SupportCentre = lazy(() => import('./pages/SupportCentre'));
 const Safety = lazy(() => import('./pages/Safety'));
 const Help = lazy(() => import('./pages/Help'));
 const Profile = lazy(() => import('./pages/Profile'));
@@ -31,6 +32,7 @@ export default function App() {
         <Route path="staff" element={<Staff />} />
         <Route path="help" element={<Help />} />
         <Route path="safety" element={<Safety />} />
+        <Route path="support-center" element={<SupportCentre />} />
         <Route path="profile" element={<Profile />} />
         <Route path="tools" element={<BusinessTools />} />
         <Route path="tools/:module" element={<BusinessTools />} />

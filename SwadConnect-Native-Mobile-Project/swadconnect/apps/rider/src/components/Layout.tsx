@@ -15,6 +15,7 @@ const items: NavItem[] = [
   { to: '/tools', label: 'Rider tools', icon: 'shield' },
   { to: '/help', label: 'Help', icon: 'help' },
   { to: '/safety', label: 'Safety centre', icon: 'help' },
+  { to: '/support-center', label: 'Support centre', icon: 'help' },
 ];
 function DesktopNavigation({ jobs }: { jobs: number }) {
   return <nav className="rider-side-navigation" aria-label="Rider navigation">

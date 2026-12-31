@@ -45,6 +45,7 @@ from app.connected.phase1 import router as phase1
 from app.connected.dispatch import router as dispatch
 from app.connected.promotion_analytics import router as promotion_analytics
 from app.connected.support_triage import router as support_triage
+from app.connected.support_ops import router as support_ops
 from app.connected import cache, telemetry
 from app.connected.db import required_versions
 from app.connected.scale_config import postgis_enabled
@@ -171,6 +172,7 @@ def create_app():
     app.include_router(dispatch,prefix="/api/v1")
     app.include_router(promotion_analytics,prefix="/api/v1")
     app.include_router(support_triage,prefix="/api/v1")
+    app.include_router(support_ops,prefix="/api/v1")
     app.include_router(customer_ops,prefix="/api/v1")
     app.include_router(advanced_accounts,prefix="/api/v1")
     app.include_router(order_resolution,prefix="/api/v1")

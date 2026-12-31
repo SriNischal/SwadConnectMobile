@@ -1,3 +1,4 @@
+import {Link} from 'react-router-dom';
 import {useEffect,useRef,useState} from 'react';
 import type {ConnectedClient} from '@swad/shared';
 import {useServerPage} from '../hooks/useServerPage';
@@ -24,7 +25,7 @@ export function FraudSafety({client,role}:{client:ConnectedClient;role:Role}){
  return <div className="sc-feature-grid" style={{gridTemplateColumns:'minmax(0,1fr)',minWidth:0}}>
  <section className="sc-feature-panel"><h1>Safety centre</h1><p className="m">Report suspicious activity, review temporary restrictions and track your reports. A report does not automatically restrict an account.</p>
  <div className="sc-feature-actions"><h2>Account and service status</h2><button className="btn alt sm" onClick={()=>{setRefresh(v=>v+1);pager.controls.retry();}}>Refresh status</button></div>
- {loading?<p role="status">Checking safety status…</p>:loadError?<p role="alert" className="sc-feature-error">{loadError}</p>:holds.length?holds.map(h=><article className="sc-feature-notice" key={h.id}><strong>{h.label} temporarily under review</strong>{h.restaurantName&&<span>{h.restaurantName}</span>}<span>Expires {financeDate(h.expiresAt)}</span><span>Contact support if you believe this is incorrect. Existing deliveries and payment reconciliation continue.</span></article>):<p role="status">No active safety restrictions.</p>}
+ {loading?<p role="status">Checking safety status…</p>:loadError?<p role="alert" className="sc-feature-error">{loadError}</p>:holds.length?holds.map(h=><article className="sc-feature-notice" key={h.id}><strong>{h.label} temporarily under review</strong>{h.restaurantName&&<span>{h.restaurantName}</span>}<span>Expires {financeDate(h.expiresAt)}</span><span>Contact support if you believe this is incorrect. Existing deliveries and payment reconciliation continue.</span><Link className="btn alt sm" to="/support-center">Open a safety appeal</Link></article>):<p role="status">No active safety restrictions.</p>}
  </section>
  <section className="sc-feature-panel"><h2>Report a safety concern</h2><p className="m">Do not include passwords, OTPs, card numbers, bank details or identity documents. For urgent operational help use Help &amp; support.</p>
  <form onSubmit={e=>{e.preventDefault();void submit();}}><div className="sc-feature-form">

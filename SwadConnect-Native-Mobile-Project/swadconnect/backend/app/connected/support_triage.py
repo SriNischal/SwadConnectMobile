@@ -27,9 +27,11 @@ def route_ticket(ticket_id:int,body:RouteInput,request:Request):
         t=one(db,"SELECT id,status FROM tickets WHERE id=? FOR UPDATE",(ticket_id,))
         if not t:fail("Ticket not found",404)
         if t["status"]!="open":fail("Only open tickets can be rerouted",409)
+        if body.queue!="safety_review" and one(db,"SELECT 1 FROM support_work WHERE ticket_id=? AND kind='fraud_appeal'",(ticket_id,)):fail("Safety appeals remain in safety review",409)
         db.execute("""INSERT INTO support_triage VALUES(?,?,?,?,?,?)
             ON CONFLICT(ticket_id) DO UPDATE SET queue=excluded.queue,target_minutes=excluded.target_minutes,
               note=excluded.note,updated_by=excluded.updated_by,updated_at=excluded.updated_at""",
             (ticket_id,body.queue,body.target_minutes,note,u["id"],now()))
+        db.execute("UPDATE support_work SET version=version+1,updated_at=? WHERE ticket_id=?",(now(),ticket_id))
         audit(db,u["id"],f"Support ticket #{ticket_id} routed to {body.queue}; response target {body.target_minutes} minutes")
         return {"ok":True}

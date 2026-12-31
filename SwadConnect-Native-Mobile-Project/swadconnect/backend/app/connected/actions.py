@@ -307,6 +307,7 @@ def admin_action(db,u,action,a):
         if action=="replyTicket":
             msg=text(a[1],3000,True);db.execute("UPDATE tickets SET reply=? WHERE id=?",(msg,t["id"]));notify(db,t["user_id"],"Support reply",msg)
         else:
+            if one(db,"SELECT 1 FROM support_work WHERE ticket_id=? AND kind='fraud_appeal'",(t["id"],)):fail("Review the safety appeal in Support centre",409)
             if one(db,"SELECT 1 FROM rider_release_requests WHERE ticket_id=? AND status='pending'",(t["id"],)):fail("Review the pending rider release request before resolving this ticket",409)
             db.execute("UPDATE tickets SET status='resolved' WHERE id=?",(t["id"],));notify(db,t["user_id"],"Support update",f"Ticket #{t['id']} resolved")
     elif action in ("setSetting","toggleZone","saveSettings"):

@@ -265,3 +265,7 @@ New test-only payout beneficiary registration, scheduled restaurant/rider settle
 ### Advanced fraud detection and prevention (migration 023)
 
 Admin → Fraud detection provides an investigation queue, risk signals, safety reports, human review, and reversible scope-limited restrictions. Customer, Restaurant Partner and Rider → Safety centre provide owner-scoped reporting and active restriction status. See [Fraud detection and prevention](docs/advanced-fraud.md) for operational guidance, rule coverage and migration instructions. This is explainable rule-based triage, not a claim of fraud detection accuracy or live production certification. Never restrict a person merely because a rule fired.
+
+### Advanced support, disputes and trust & safety (migration 024)
+
+Admin → Support operations and Customer/Partner/Rider → Support centre introduce structured tickets, queue assignment, owner conversations, SLA tracking/escalations, encrypted image evidence, requester satisfaction and independent safety appeal review. Existing financial/order/refund workflows retain their own authority. See [Advanced support operations](docs/advanced-support.md) for setup, API inventory, workflow and limits.

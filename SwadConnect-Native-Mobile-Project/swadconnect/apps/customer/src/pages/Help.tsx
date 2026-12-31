@@ -22,7 +22,7 @@ export default function Help() {
   return (
     <div className="help-page">
       <PageHeading title="Help & support" subtitle="Find answers, contact support and track your tickets." back={{to:"/account",label:"Back to account"}}/>
-      <Link className="btn alt" to="/safety">Safety centre</Link>
+      <div className="sc-feature-actions"><Link className="btn" to="/support-center">Support centre</Link><Link className="btn alt" to="/safety">Safety centre</Link></div>
       <div className="split">
         <div><section className="card help-discovery"><SectionHeading title="Find an answer" icon="help"/><label className="lab" htmlFor="faq-search">Search frequently asked questions</label><div className="menu-search"><Icon name="search"/><input id="faq-search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Delivery, refunds, payments…"/>{query&&<button className="search-reset" aria-label="Clear FAQ search" onClick={()=>setQuery("")}><Icon name="x"/></button>}</div></section>{filtered.length?<Faq groups={filtered}/>:<CustomerEmpty icon="search" title="No matching answers" action={<button className="btn alt" onClick={()=>setQuery("")}>Clear FAQ search</button>}/>}</div>
         {CONNECTED?<CustomerSupport/>:<section className="card" style={{ alignSelf: 'start' }}>
