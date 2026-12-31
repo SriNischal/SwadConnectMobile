@@ -1,0 +1,1 @@
+SwadConnect Android sandbox QA APKs. All apps use local HTTP API. Backend and worker must run, configure a disposable QA database and SWAD_PAYOUT_MODE=simulator. Android emulator uses http://10.0.2.2:8000/api/v1. Add http://localhost to SWAD_CORS_ORIGINS. Debug signed using same prior QA certificate. No live payments or native installation verified. Not store-release APKs.

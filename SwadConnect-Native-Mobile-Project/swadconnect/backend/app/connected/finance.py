@@ -123,6 +123,9 @@ def batch_view(db,b,include_lines=False):
     p=recipient(db,b["payee_type"],b["payee_id"])
     result={k:b[v] for k,v in (("id","id"),("payeeType","payee_type"),("payeeId","payee_id"),("status","status"),("environment","environment"),("amountPaise","amount_paise"),("cutoffAt","cutoff_at"),("createdAt","created_at"),("reviewedAt","reviewed_at"),("reviewNote","review_note"),("paidAt","paid_at"),("transferReference","transfer_reference"))}
     result["payeeName"]=p["name"]
+    a=one(db,"SELECT state,mode,provider_status,utr,issue,updated_at FROM payout_attempts WHERE batch_id=? ORDER BY id DESC LIMIT 1",(b["id"],))
+    if a:result["payout"]={"state":a["state"],"mode":a["mode"],"providerStatus":a["provider_status"],"reference":a["utr"],"requiresReview":bool(a["issue"]),"updatedAt":a["updated_at"]}
+
     if include_lines:
         result["lines"]=[dict(key=x["source_key"],kind=x["kind"],orderId=x["order_id"],amountPaise=x["amount_paise"],detail=load(x["detail"])) for x in rows(db,"SELECT * FROM finance_batch_lines WHERE batch_id=? ORDER BY source_key",(b["id"],))]
         if b["status"]=="approved":
@@ -194,13 +197,18 @@ def create_batch(body:BatchCreate,request:Request):
         x=selection(db,body.payee_type,body.payee_id,body.cutoff_at)
         if not x["recipientEligible"]:fail("Recipient is not eligible for payout",409)
         if x["amountPaise"]<=0 or x["amountPaise"]!=body.expected_paise or x["fingerprint"]!=body.fingerprint:fail("Settlement changed; refresh preview",409)
-        bid=insert(db,"""INSERT INTO finance_batches(payee_type,payee_id,request_key,fingerprint,environment,amount_paise,cutoff_at,created_at,created_by)
-            VALUES(?,?,?,?,?,?,?,?,?)""",(body.payee_type,body.payee_id,body.request_key,body.fingerprint,x["environment"],x["amountPaise"],body.cutoff_at,now(),u["id"]))
-        for l in x["lines"]:
-            db.execute("INSERT INTO finance_source_reservations(source_key,batch_id) VALUES(?,?)",(l["key"],bid))
-            db.execute("INSERT INTO finance_batch_lines VALUES(?,?,?,?,?,?)",(bid,l["key"],l["kind"],l["orderId"],l["amountPaise"],dump(l["detail"])))
-        audit(db,u["id"],f"Finance batch #{bid} created")
+        bid=reserve_batch(db,x,body.request_key,u["id"])
         return batch_view(db,batch_row(db,bid),True)
+
+def reserve_batch(db,x,request_key,uid):
+    if not x["recipientEligible"] or not 0<x["amountPaise"]<=100_000_000:fail("No eligible amount within payout limit",409)
+    bid=insert(db,"""INSERT INTO finance_batches(payee_type,payee_id,request_key,fingerprint,environment,amount_paise,cutoff_at,created_at,created_by)
+        VALUES(?,?,?,?,?,?,?,?,?)""",(x["payeeType"],x["payeeId"],request_key,x["fingerprint"],x["environment"],x["amountPaise"],x["cutoffAt"],now(),uid))
+    for l in x["lines"]:
+        db.execute("INSERT INTO finance_source_reservations(source_key,batch_id) VALUES(?,?)",(l["key"],bid))
+        db.execute("INSERT INTO finance_batch_lines VALUES(?,?,?,?,?,?)",(bid,l["key"],l["kind"],l["orderId"],l["amountPaise"],dump(l["detail"])))
+    audit(db,uid,f"Finance batch #{bid} created")
+    return bid
 
 def list_batches(db,kind=None,pid=None,status=None,cursor=None,limit=20):
     sql="SELECT * FROM finance_batches WHERE id<? AND environment=?";args=[decode(cursor) or MAX_BIGINT,environment()]
@@ -230,6 +238,8 @@ def review_batch(bid:int,body:Review,request:Request):
         if b["status"] not in ("draft","approved"):fail("Batch already closed",409)
         if b["environment"]!=environment():fail("Batch is from another environment",409)
         if body.decision=="cancel":
+            attempt=one(db,"SELECT state,lease_until FROM payout_attempts WHERE batch_id=? ORDER BY id DESC LIMIT 1",(bid,))
+            if attempt and (attempt["lease_until"]>now() or attempt["state"] not in ("failed","reversed","cancelled","rejected","blocked")):fail("Provider attempt must be definitively closed before cancelling",409)
             if not body.no_transfer_sent:fail("Confirm that no external transfer was initiated",409)
             db.execute("DELETE FROM finance_source_reservations WHERE batch_id=?",(bid,))
             status="cancelled"
@@ -258,28 +268,35 @@ def record_transfer(bid:int,body:Paid,request:Request):
     with transaction(True) as db:
         u=actor(db,request,"admin");b=batch_row(db,bid,True)
         if b["environment"]!=environment():fail("Batch is from a different environment",409)
+        if one(db,"SELECT 1 FROM payout_attempts WHERE batch_id=?",(bid,)):fail("This batch is managed by the payout provider; use payout reconciliation",409)
         if b["status"]=="paid":
             if b["transfer_reference"]==ref and b["amount_paise"]==body.amount_paise:return batch_view(db,b,True)
             fail("Batch already reconciled",409)
         if b["status"]!="approved" or b["amount_paise"]!=body.amount_paise:fail("Approve batch and match exact verified amount",409)
         if batch_view(db,b,True).get("reviewRequired") and not body.transferred_despite_change:fail("Eligibility changed. Do not transfer; cancel and recreate unless funds already left the bank.",409)
-        if one(db,"SELECT 1 FROM finance_batches WHERE transfer_reference=?",(ref,)) or one(db,"SELECT 1 FROM settlements WHERE upper(trim(reference))=?",(ref,)):fail("Transfer reference already recorded",409)
-        lines=rows(db,"SELECT * FROM finance_batch_lines WHERE batch_id=?",(bid,))
-        if sum(l["amount_paise"] for l in lines)!=b["amount_paise"]:fail("Batch total mismatch",409)
-        for l in lines:
-            reservation=one(db,"SELECT batch_id FROM finance_source_reservations WHERE source_key=?",(l["source_key"],))
-            if not reservation or reservation["batch_id"]!=bid:fail("Settlement reservation missing",409)
-            if l["kind"]=="order":
-                if one(db,"SELECT 1 FROM settlements WHERE key=?",(l["source_key"],)):fail("Order already has an external settlement",409)
-                db.execute("INSERT INTO settlements(key,paid_at,actor_id,reference) VALUES(?,?,?,?)",(l["source_key"],now(),u["id"],ref))
-        # Do not refuse recording an already-completed external transfer merely
-        # because a later claim arose. Any later merchant debit remains a separate
-        # carry-forward entry. This endpoint never calls a payout provider.
-        db.execute("UPDATE finance_batches SET status='paid',paid_at=?,paid_by=?,transfer_reference=? WHERE id=?",(now(),u["id"],ref,bid))
-        p=recipient(db,b["payee_type"],b["payee_id"])
-        notify(db,p["userId"],"Payout recorded",f"Batch #{bid} external transfer recorded. Review your statement.",push=False)
-        audit(db,u["id"],f"Finance batch #{bid} external transfer recorded"+(" after eligibility changed" if body.transferred_despite_change else ""))
+        settle_verified(db,b,ref,u["id"],body.transferred_despite_change)
         return batch_view(db,batch_row(db,bid),True)
+
+def settle_verified(db,b,ref,uid,changed=False):
+    """Shared accounting close. Call only with locked approved batch and verified receipt."""
+    bid=b["id"]
+    if b["status"]!="approved":fail("Batch is not approved",409)
+    if one(db,"SELECT 1 FROM finance_batches WHERE transfer_reference=?",(ref,)) or one(db,"SELECT 1 FROM settlements WHERE upper(trim(reference))=?",(ref,)):fail("Transfer reference already recorded",409)
+    lines=rows(db,"SELECT * FROM finance_batch_lines WHERE batch_id=?",(bid,))
+    if sum(l["amount_paise"] for l in lines)!=b["amount_paise"]:fail("Batch total mismatch",409)
+    for l in lines:
+        reservation=one(db,"SELECT batch_id FROM finance_source_reservations WHERE source_key=?",(l["source_key"],))
+        if not reservation or reservation["batch_id"]!=bid:fail("Settlement reservation missing",409)
+        if l["kind"]=="order":
+            if one(db,"SELECT 1 FROM settlements WHERE key=?",(l["source_key"],)):fail("Order already has an external settlement",409)
+            db.execute("INSERT INTO settlements(key,paid_at,actor_id,reference) VALUES(?,?,?,?)",(l["source_key"],now(),uid,ref))
+    # Do not refuse recording an already-completed external transfer merely
+    # because a later claim arose. Any later merchant debit remains a separate
+    # carry-forward entry. This endpoint never calls a payout provider.
+    db.execute("UPDATE finance_batches SET status='paid',paid_at=?,paid_by=?,transfer_reference=? WHERE id=?",(now(),uid,ref,bid))
+    p=recipient(db,b["payee_type"],b["payee_id"])
+    notify(db,p["userId"],"Payout recorded",f"Batch #{bid} transfer recorded ({b['environment']}). Review your statement.",push=False)
+    audit(db,uid,f"Finance batch #{bid} external transfer recorded"+(" after eligibility changed" if changed else ""))
 
 Limit=Annotated[int,Query(ge=1,le=50)]
 

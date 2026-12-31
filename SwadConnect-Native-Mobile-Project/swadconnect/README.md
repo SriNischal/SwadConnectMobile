@@ -257,3 +257,7 @@ The cumulative finance release adds reviewed restaurant/rider payout batches, re
 ### Advanced promotions and loyalty (migration 021)
 
 See [Advanced growth campaign and reward guide](docs/advanced-growth.md) for setup, campaign rules, financial attribution, API routes and limitations.
+
+### Automated payout and financial reconciliation (migration 022)
+
+New test-only payout beneficiary registration, scheduled restaurant/rider settlement batches, a background worker, provider attempt recovery, and independent statement reconciliation are available under Admin → Finance operations → Automated payouts. Partner Payouts and Rider Earnings show the test transfer state and schedule. See [Automated payouts and reconciliation](docs/automated-payouts.md). The default is disabled; only the simulator or RazorpayX test mode is accepted. Do not enable on a live operational database. No actual transfers have been made.

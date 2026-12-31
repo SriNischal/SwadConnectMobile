@@ -100,6 +100,7 @@ def main():
     initialize()
     last_sample=0
     last_dispatch=0
+    last_payout=0
     stop_payments=Event()
     from .payment_worker import loop as payment_loop
     payment_thread=Thread(target=payment_loop,args=(stop_payments,),name="payment-recovery",daemon=True)
@@ -109,6 +110,11 @@ def main():
         while True:
             try:
                 worked=run_once()
+                if time.monotonic()-last_payout>=10:
+                    from .payouts import schedule_due,process_once
+                    schedule_due()
+                    process_once()
+                    last_payout=time.monotonic()
                 if time.monotonic()-last_dispatch>=15:
                     from .dispatch import tick
                     tick()

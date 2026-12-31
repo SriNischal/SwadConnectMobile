@@ -33,6 +33,7 @@ from app.connected.customer_ops import router as customer_ops
 from app.connected.advanced_accounts import router as advanced_accounts
 from app.connected.order_resolution import router as order_resolution
 from app.connected.finance import router as finance
+from app.connected.payouts import router as payouts
 from app.connected.growth import router as growth
 from app.connected.partner_ops import router as partner_ops
 from app.connected.rider_ops import router as rider_ops
@@ -102,7 +103,7 @@ def create_app():
     async def no_cache(request:Request,call_next):
         start=time.perf_counter();rid=uuid.uuid4().hex
         api=request.url.path.startswith("/api/v1/")
-        excluded=request.url.path.startswith(("/api/v1/food/","/api/v1/catalogue-images/")) or request.url.path=="/api/v1/payments/webhook"
+        excluded=request.url.path.startswith(("/api/v1/food/","/api/v1/catalogue-images/")) or request.url.path in ("/api/v1/payments/webhook","/api/v1/payouts/webhook")
         if api and not excluded and request.method in ("GET","POST","PUT","PATCH","DELETE") and not await run_in_threadpool(check_ip,request):
             response=JSONResponse({"detail":"Too many requests. Please retry shortly."},429,headers={"Retry-After":"60"})
         else:
@@ -173,6 +174,7 @@ def create_app():
     app.include_router(advanced_accounts,prefix="/api/v1")
     app.include_router(order_resolution,prefix="/api/v1")
     app.include_router(finance,prefix="/api/v1")
+    app.include_router(payouts,prefix="/api/v1")
     app.include_router(growth,prefix="/api/v1")
     app.include_router(partner_ops,prefix="/api/v1")
     app.include_router(rider_ops,prefix="/api/v1")

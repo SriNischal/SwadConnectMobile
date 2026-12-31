@@ -7,7 +7,7 @@ class BodyLimitMiddleware:
     async def __call__(self,scope,receive,send):
         if scope["type"]!="http" or scope.get("method") not in ("POST","PUT","PATCH"):
             return await self.app(scope,receive,send)
-        limit=262144 if scope["path"]=="/api/v1/payments/webhook" else setting("SWAD_MAX_REQUEST_BYTES",8*1024*1024,1024,32*1024*1024)
+        limit=128000 if scope["path"]=="/api/v1/payouts/webhook" else 262144 if scope["path"]=="/api/v1/payments/webhook" else setting("SWAD_MAX_REQUEST_BYTES",8*1024*1024,1024,32*1024*1024)
         headers=[v for k,v in scope.get("headers",[]) if k.lower()==b"content-length"]
         try:
             if len(headers)>1 or headers and (not headers[0].isdigit() or len(headers[0])>12):raise ValueError()
